@@ -1235,7 +1235,7 @@ def main():
         epilog='Simulates minimal system with 6502 or WDC 65C02 CPU'
     )
     parser.add_argument('filename', help='Atari .com/.exe file to execute')
-    parser.add_argument('--cpu', choices=['6502', '65C02'], default='6502',
+    parser.add_argument('--cpu', type=str, default='6502',
                         help='CPU type to emulate (default: 6502)')
     parser.add_argument('--max-cycles', type=int, default=None,
                         help='Maximum number of cycles to execute')
@@ -1248,9 +1248,15 @@ def main():
     
     args = parser.parse_args()
     
+    # Normalize CPU type to uppercase for case-insensitive comparison
+    cpu_type = args.cpu.upper()
+    if cpu_type not in ['6502', '65C02']:
+        print(f"ERROR: Invalid CPU type '{args.cpu}'. Must be 6502 or 65C02 (case-insensitive).")
+        sys.exit(1)
+    
     # Create memory and CPU
     memory = Memory()
-    cpu = CPU(memory, args.cpu)
+    cpu = CPU(memory, cpu_type)
     
     # Load executable
     try:
@@ -1265,7 +1271,7 @@ def main():
     if args.verbose:
         print(f"Loaded {args.filename}")
         print(f"Start address: 0x{start_addr:04X}")
-        print(f"CPU type: {args.cpu}")
+        print(f"CPU type: {cpu_type}")
     
     # Reset CPU and set PC to start address
     cpu.reset(start_addr)
@@ -1330,8 +1336,8 @@ def main():
                         print(f"ERROR: Addresses must be in range 0x0000-0xFFFF")
                         sys.exit(1)
                     
-                    if args.verbose:
-                        print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
+#                    if args.verbose:
+#                        print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
                     
                     # Write to file or stdout
                     dump_memory(memory, start_addr, end_addr, file=dump_file_handle)
