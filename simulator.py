@@ -1030,53 +1030,59 @@ def main():
     
     # Dump memory if requested
     if args.dump_memory:
-        for dump_range in args.dump_memory:
+        # Open dump file once in write mode (overwrite) if specified
+        dump_file_handle = None
+        if args.dump_file:
             try:
-                # Parse FROM-TO format
-                parts = dump_range.split('-')
-                if len(parts) != 2:
-                    print(f"ERROR: Invalid memory range format. Use FROM-TO (e.g., 0x8000-0x8010)")
-                    sys.exit(1)
-                
-                # Parse addresses (support both hex with 0x prefix and decimal without prefix)
-                start_str = parts[0].strip()
-                end_str = parts[1].strip()
-                
-                if start_str.startswith('0x') or start_str.startswith('0X'):
-                    start_addr = int(start_str, 16)
-                else:
-                    start_addr = int(start_str, 10)
-                
-                if end_str.startswith('0x') or end_str.startswith('0X'):
-                    end_addr = int(end_str, 16)
-                else:
-                    end_addr = int(end_str, 10)
-                
-                if start_addr > end_addr:
-                    print(f"ERROR: Start address must be <= end address")
-                    sys.exit(1)
-                
-                if start_addr > 0xFFFF or end_addr > 0xFFFF:
-                    print(f"ERROR: Addresses must be in range 0x0000-0xFFFF")
-                    sys.exit(1)
-                
-                if args.verbose:
-                    print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
-                
-                # If dump-file is specified, write to file (without header)
-                if args.dump_file:
-                    try:
-                        with open(args.dump_file, 'a') as f:
-                            dump_memory(memory, start_addr, end_addr, file=f)
-                    except IOError as e:
-                        print(f"ERROR: Failed to write to file {args.dump_file}: {e}")
-                        sys.exit(1)
-                else:
-                    dump_memory(memory, start_addr, end_addr)
-                
-            except ValueError as e:
-                print(f"ERROR: Invalid memory range format: {e}")
+                dump_file_handle = open(args.dump_file, 'w')
+            except IOError as e:
+                print(f"ERROR: Failed to open file {args.dump_file}: {e}")
                 sys.exit(1)
+        
+        try:
+            for dump_range in args.dump_memory:
+                try:
+                    # Parse FROM-TO format
+                    parts = dump_range.split('-')
+                    if len(parts) != 2:
+                        print(f"ERROR: Invalid memory range format. Use FROM-TO (e.g., 0x8000-0x8010)")
+                        sys.exit(1)
+                    
+                    # Parse addresses (support both hex with 0x prefix and decimal without prefix)
+                    start_str = parts[0].strip()
+                    end_str = parts[1].strip()
+                    
+                    if start_str.startswith('0x') or start_str.startswith('0X'):
+                        start_addr = int(start_str, 16)
+                    else:
+                        start_addr = int(start_str, 10)
+                    
+                    if end_str.startswith('0x') or end_str.startswith('0X'):
+                        end_addr = int(end_str, 16)
+                    else:
+                        end_addr = int(end_str, 10)
+                    
+                    if start_addr > end_addr:
+                        print(f"ERROR: Start address must be <= end address")
+                        sys.exit(1)
+                    
+                    if start_addr > 0xFFFF or end_addr > 0xFFFF:
+                        print(f"ERROR: Addresses must be in range 0x0000-0xFFFF")
+                        sys.exit(1)
+                    
+                    if args.verbose:
+                        print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
+                    
+                    # Write to file or stdout
+                    dump_memory(memory, start_addr, end_addr, file=dump_file_handle)
+                    
+                except ValueError as e:
+                    print(f"ERROR: Invalid memory range format: {e}")
+                    sys.exit(1)
+        finally:
+            # Close dump file if it was opened
+            if dump_file_handle:
+                dump_file_handle.close()
 
 
 if __name__ == '__main__':
