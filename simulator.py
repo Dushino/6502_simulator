@@ -452,8 +452,10 @@ class CPU:
                 0x04: lambda: self.tsb(self.zeropage_addr()),
                 0x0C: lambda: self.tsb(self.absolute_addr()),
                 
-                # BIT immediate
+                # BIT immediate and additional addressing modes
                 0x89: lambda: self.bit_imm(self.immediate()),
+                0x34: lambda: self.bit(self.zeropage_x()),
+                0x3C: lambda: self.bit(self.absolute_x()),
                 
                 # JMP indirect X-indexed
                 0x7C: lambda: self.jmp_indexed_indirect(),
@@ -462,6 +464,62 @@ class CPU:
                 # INC/DEC A
                 0x1A: lambda: self.ina(),
                 0x3A: lambda: self.dea(),
+                
+                # Zero page indirect addressing mode
+                0x72: lambda: self.adc(self.zeropage_indirect()),
+                0x32: lambda: self.and_op(self.zeropage_indirect()),
+                0xD2: lambda: self.cmp(self.a, self.zeropage_indirect()),
+                0x52: lambda: self.eor(self.zeropage_indirect()),
+                0xB2: lambda: self.lda(self.zeropage_indirect()),
+                0x12: lambda: self.ora(self.zeropage_indirect()),
+                0xF2: lambda: self.sbc(self.zeropage_indirect()),
+                0x92: lambda: self.sta(self.zeropage_indirect_addr()),
+                
+                # BBR - Branch on Bit Reset
+                0x0F: lambda: self.bbr(0),
+                0x1F: lambda: self.bbr(1),
+                0x2F: lambda: self.bbr(2),
+                0x3F: lambda: self.bbr(3),
+                0x4F: lambda: self.bbr(4),
+                0x5F: lambda: self.bbr(5),
+                0x6F: lambda: self.bbr(6),
+                0x7F: lambda: self.bbr(7),
+                
+                # BBS - Branch on Bit Set
+                0x8F: lambda: self.bbs(0),
+                0x9F: lambda: self.bbs(1),
+                0xAF: lambda: self.bbs(2),
+                0xBF: lambda: self.bbs(3),
+                0xCF: lambda: self.bbs(4),
+                0xDF: lambda: self.bbs(5),
+                0xEF: lambda: self.bbs(6),
+                0xFF: lambda: self.bbs(7),
+                
+                # RMB - Reset Memory Bit
+                0x07: lambda: self.rmb(0),
+                0x17: lambda: self.rmb(1),
+                0x27: lambda: self.rmb(2),
+                0x37: lambda: self.rmb(3),
+                0x47: lambda: self.rmb(4),
+                0x57: lambda: self.rmb(5),
+                0x67: lambda: self.rmb(6),
+                0x77: lambda: self.rmb(7),
+                
+                # SMB - Set Memory Bit
+                0x87: lambda: self.smb(0),
+                0x97: lambda: self.smb(1),
+                0xA7: lambda: self.smb(2),
+                0xB7: lambda: self.smb(3),
+                0xC7: lambda: self.smb(4),
+                0xD7: lambda: self.smb(5),
+                0xE7: lambda: self.smb(6),
+                0xF7: lambda: self.smb(7),
+                
+                # STP - Stop Processor
+                0xDB: lambda: self.stp(),
+                
+                # WAI - Wait for Interrupt
+                0xCB: lambda: self.wai(),
             })
         
         return inst
@@ -514,6 +572,12 @@ class CPU:
         addr = (base + self.y) & 0xFFFF
         return self.memory.read(addr)
     
+    def zeropage_indirect(self) -> int:
+        """Zero page indirect (zp) - 65C02"""
+        zp = self.fetch_byte()
+        addr = self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
+        return self.memory.read(addr)
+    
     # Addressing modes (return address)
     def zeropage_addr(self) -> int:
         """Zero page addressing - returns address"""
@@ -549,6 +613,11 @@ class CPU:
         zp = self.fetch_byte()
         base = self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
         return (base + self.y) & 0xFFFF
+    
+    def zeropage_indirect_addr(self) -> int:
+        """Zero page indirect (zp) - returns address - 65C02"""
+        zp = self.fetch_byte()
+        return self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
     
     # Instruction implementations
     def adc(self, value: int):
@@ -603,6 +672,30 @@ class CPU:
                 offset |= 0xFF00
             self.pc = (self.pc + offset) & 0xFFFF
     
+    def bbr(self, bit: int):
+        """Branch on Bit Reset (65C02)"""
+        zp_addr = self.fetch_byte()
+        value = self.memory.read(zp_addr)
+        offset = self.fetch_byte()
+        # Branch if bit is clear
+        if not (value & (1 << bit)):
+            # Sign extend offset
+            if offset & 0x80:
+                offset |= 0xFF00
+            self.pc = (self.pc + offset) & 0xFFFF
+    
+    def bbs(self, bit: int):
+        """Branch on Bit Set (65C02)"""
+        zp_addr = self.fetch_byte()
+        value = self.memory.read(zp_addr)
+        offset = self.fetch_byte()
+        # Branch if bit is set
+        if value & (1 << bit):
+            # Sign extend offset
+            if offset & 0x80:
+                offset |= 0xFF00
+            self.pc = (self.pc + offset) & 0xFFFF
+    
     def bit(self, value: int):
         """Bit Test"""
         result = self.a & value
@@ -617,6 +710,9 @@ class CPU:
     
     def brk(self):
         """Force Break"""
+        # Clear D flag on 65C02
+        if self.cpu_type == "65C02":
+            self.set_flag(self.FLAG_D, False)
         # For simulator purposes, BRK halts execution
         # In real hardware, it would jump to IRQ vector
         self.running = False
@@ -739,6 +835,20 @@ class CPU:
         self.a |= value
         self.update_nz(self.a)
     
+    def rmb(self, bit: int):
+        """Reset Memory Bit (65C02)"""
+        zp_addr = self.fetch_byte()
+        value = self.memory.read(zp_addr)
+        value &= ~(1 << bit)
+        self.memory.write(zp_addr, value)
+    
+    def smb(self, bit: int):
+        """Set Memory Bit (65C02)"""
+        zp_addr = self.fetch_byte()
+        value = self.memory.read(zp_addr)
+        value |= (1 << bit)
+        self.memory.write(zp_addr, value)
+    
     def pla(self):
         """Pull Accumulator"""
         self.a = self.pop()
@@ -840,6 +950,17 @@ class CPU:
     def stz(self, addr: int):
         """Store Zero (65C02)"""
         self.memory.write(addr, 0)
+    
+    def stp(self):
+        """Stop Processor (65C02)"""
+        # Halt execution
+        self.running = False
+    
+    def wai(self):
+        """Wait for Interrupt (65C02)"""
+        # For simulator purposes, halt execution
+        # In real hardware, would wait for interrupt
+        self.running = False
     
     def tax(self):
         """Transfer Accumulator to X"""
