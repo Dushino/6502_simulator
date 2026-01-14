@@ -62,6 +62,7 @@ class CPU:
         self.cycles = 0
         self.running = True
         self.error = False  # Track if execution failed
+        self.halt_reason = ""  # Track why CPU halted
 
         # prepare for running with no program loaded
         self.memory.write_word(0xFFFC, 0x8000)
@@ -825,6 +826,7 @@ class CPU:
             self.set_flag(self.FLAG_D, False)
         # For simulator purposes, BRK halts execution
         # In real hardware, it would jump to IRQ vector
+        self.halt_reason = "BRK instruction executed"
         self.running = False
     
     def cmp(self, reg: int, value: int):
@@ -883,22 +885,36 @@ class CPU:
     
     def jmp_absolute(self):
         """Jump Absolute"""
-        self.pc = self.fetch_word()
+        target = self.fetch_word()
+        # Detect JMP * (jump to self infinite loop)
+        if target == (self.pc - 3) & 0xFFFF:
+            self.halt_reason = f"JMP * detected at ${target:04X}"
+            self.running = False
+            return
+        self.pc = target
     
     def jmp_indirect(self):
         """Jump Indirect"""
         ptr = self.fetch_word()
+        jmp_location = (self.pc - 3) & 0xFFFF
         if self.cpu_type == "6502":
             # 6502 bug: if pointer is at page boundary, wraps within page
             if (ptr & 0xFF) == 0xFF:
                 low = self.memory.read(ptr)
                 high = self.memory.read(ptr & 0xFF00)
-                self.pc = (high << 8) | low
+                target = (high << 8) | low
             else:
-                self.pc = self.memory.read_word(ptr)
+                target = self.memory.read_word(ptr)
         else:
             # 65C02 fixes the bug
-            self.pc = self.memory.read_word(ptr)
+            target = self.memory.read_word(ptr)
+        
+        # Detect JMP * (jump to self infinite loop)
+        if target == jmp_location:
+            self.halt_reason = f"JMP * detected at ${jmp_location:04X}"
+            self.running = False
+            return
+        self.pc = target
     
     def jmp_indexed_indirect(self):
         """Jump Indexed Indirect (65C02)"""
@@ -1123,9 +1139,9 @@ class CPU:
             self.execute_instruction()
         
         if not self.running:
-            # Stopped by BRK or error
-            if not self.error:
-                print(f"\nCPU halted: BRK instruction executed")
+            # Stopped by BRK, JMP *, or error
+            if not self.error and self.halt_reason:
+                print(f"\nCPU halted: {self.halt_reason}")
             print(f"Total cycles executed: {self.cycles}")
 
 
