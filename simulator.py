@@ -979,7 +979,7 @@ def main():
     parser.add_argument('--verbose', action='store_true',
                         help='Enable verbose output')
     parser.add_argument('--dump-memory', action='append', type=str, metavar='FROM-TO',
-                        help='Dump memory range after execution (e.g., 0x8000-0x8010 or 8000-8010). Can be specified multiple times.')
+                        help='Dump memory range after execution (e.g., 0x8000-0x8010 for hex or 32768-32784 for decimal). Can be specified multiple times.')
     
     args = parser.parse_args()
     
@@ -1029,19 +1029,19 @@ def main():
                     print(f"ERROR: Invalid memory range format. Use FROM-TO (e.g., 0x8000-0x8010)")
                     sys.exit(1)
                 
-                # Parse addresses (support both hex with 0x and plain hex)
+                # Parse addresses (support both hex with 0x prefix and decimal without prefix)
                 start_str = parts[0].strip()
                 end_str = parts[1].strip()
                 
                 if start_str.startswith('0x') or start_str.startswith('0X'):
                     start_addr = int(start_str, 16)
                 else:
-                    start_addr = int(start_str, 16)
+                    start_addr = int(start_str, 10)
                 
                 if end_str.startswith('0x') or end_str.startswith('0X'):
                     end_addr = int(end_str, 16)
                 else:
-                    end_addr = int(end_str, 16)
+                    end_addr = int(end_str, 10)
                 
                 if start_addr > end_addr:
                     print(f"ERROR: Start address must be <= end address")

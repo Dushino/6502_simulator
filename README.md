@@ -34,7 +34,7 @@ python3 simulator.py <filename> [options]
 - `--cpu {6502|65C02}` - Select CPU type (default: 6502)
 - `--max-cycles N` - Set maximum number of cycles to execute
 - `--verbose` - Enable verbose output showing execution details
-- `--dump-memory FROM-TO` - Dump memory range after execution (e.g., 0x8000-0x8010 or 8000-8010). Can be specified multiple times.
+- `--dump-memory FROM-TO` - Dump memory range after execution. Use 0x prefix for hex (e.g., 0x8000-0x8010) or no prefix for decimal (e.g., 32768-32784). Can be specified multiple times.
 - `-h, --help` - Show help message
 
 ### Examples
@@ -59,9 +59,9 @@ Dump memory after execution:
 python3 simulator.py examples/add.com --dump-memory 0x0000-0x0010
 ```
 
-Dump multiple memory ranges:
+Dump multiple memory ranges (mixing hex and decimal formats):
 ```bash
-python3 simulator.py examples/loop.com --dump-memory 8000-8020 --dump-memory 0x1000-0x1020 --verbose
+python3 simulator.py examples/loop.com --dump-memory 0x8000-0x8020 --dump-memory 4096-4116 --verbose
 ```
 
 ## Example Programs
