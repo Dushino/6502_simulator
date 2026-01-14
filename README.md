@@ -92,6 +92,7 @@ Offset  Value       Description
 5       End:H       Program's last byte address - low byte
 6+      (...)       Program's instructions and data
 ```
+For details see [text](https://www.atarimax.com/jindroush.atari.org/afmtexe.html)
 
 Multiple segments are supported.
 

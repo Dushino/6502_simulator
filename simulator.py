@@ -61,6 +61,7 @@ class CPU:
         
         self.cycles = 0
         self.running = True
+        self.error = False  # Track if execution failed
 
         # prepare for running with no program loaded
         self.memory.write_word(0xFFFC, 0x8000)
@@ -136,7 +137,7 @@ class CPU:
         """Handle invalid instruction"""
         print(f"ERROR: Invalid instruction 0x{opcode:02X} at address 0x{address:04X}")
         self.running = False
-        sys.exit(1)
+        self.error = True
     
     def execute_instruction(self):
         """Fetch and execute one instruction"""
@@ -1020,6 +1021,10 @@ def main():
     except KeyboardInterrupt:
         print("\nSimulation interrupted by user")
         sys.exit(0)
+    
+    # Check if execution failed
+    if cpu.error:
+        sys.exit(1)
     
     if args.verbose:
         print(f"\nSimulation completed")

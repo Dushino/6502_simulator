@@ -217,34 +217,21 @@ def test_invalid_instruction():
     
     cpu.reset(0x1000)
     
-    # Should exit with error
+    # Should set error flag
     import io
     from contextlib import redirect_stdout
     
-    old_exit = sys.exit
-    exit_called = False
-    exit_code = None
+    f = io.StringIO()
+    with redirect_stdout(f):
+        cpu.execute_instruction()
+    output = f.getvalue()
     
-    def mock_exit(code=0):
-        nonlocal exit_called, exit_code
-        exit_called = True
-        exit_code = code
-    
-    sys.exit = mock_exit
-    
-    try:
-        f = io.StringIO()
-        with redirect_stdout(f):
-            cpu.execute_instruction()
-        output = f.getvalue()
-        
-        assert exit_called, "sys.exit should have been called"
-        assert "ERROR" in output, "Error message should be printed"
-        assert "0x02" in output or "02" in output, "Opcode should be in error message"
-        assert "0x1000" in output or "1000" in output, "Address should be in error message"
-        print("  PASS")
-    finally:
-        sys.exit = old_exit
+    assert cpu.error, "Error flag should be set"
+    assert not cpu.running, "CPU should stop running"
+    assert "ERROR" in output, "Error message should be printed"
+    assert "0x02" in output or "02" in output, "Opcode should be in error message"
+    assert "0x1000" in output or "1000" in output, "Address should be in error message"
+    print("  PASS")
 
 
 def run_all_tests():
