@@ -34,6 +34,7 @@ python3 simulator.py <filename> [options]
 - `--cpu {6502|65C02}` - Select CPU type (default: 6502)
 - `--max-cycles N` - Set maximum number of cycles to execute
 - `--verbose` - Enable verbose output showing execution details
+- `--dump-memory FROM-TO` - Dump memory range after execution (e.g., 0x8000-0x8010 or 8000-8010). Can be specified multiple times.
 - `-h, --help` - Show help message
 
 ### Examples
@@ -51,6 +52,16 @@ python3 simulator.py examples/65c02.com --cpu 65C02 --verbose
 Run with cycle limit:
 ```bash
 python3 simulator.py examples/loop.com --max-cycles 1000 --verbose
+```
+
+Dump memory after execution:
+```bash
+python3 simulator.py examples/add.com --dump-memory 0x0000-0x0010
+```
+
+Dump multiple memory ranges:
+```bash
+python3 simulator.py examples/loop.com --dump-memory 8000-8020 --dump-memory 0x1000-0x1020 --verbose
 ```
 
 ## Example Programs
