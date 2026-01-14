@@ -61,6 +61,11 @@ class CPU:
         
         self.cycles = 0
         self.running = True
+
+        # prepare for running with no program loaded
+        self.memory.write_word(0xFFFC, 0x8000)
+        self.memory.write(0x8000, 0x00)  # BRK instruction at reset vector
+
         
     def reset(self, start_address: Optional[int] = None):
         """Reset CPU"""
@@ -92,7 +97,7 @@ class CPU:
         """Update N and Z flags based on value"""
         value &= 0xFF
         self.set_flag(self.FLAG_Z, value == 0)
-        self.set_flag(self.FLAG_N, value & 0x80)
+        self.set_flag(self.FLAG_N, bool(value & 0x80))
     
     def push(self, value: int):
         """Push byte to stack"""
@@ -940,6 +945,27 @@ def load_atari_executable(filename: str, memory: Memory) -> int:
     return first_start
 
 
+def dump_memory(memory: Memory, start_addr: int, end_addr: int):
+    """Dump memory contents in hex format"""
+    addr = start_addr & 0xFFF8  # Align to 8-byte boundary
+    end = (end_addr + 7) & 0xFFF8  # Round up to 8-byte boundary
+    
+    while addr < end:
+        # Print address
+        print(f"{addr:04X}: ", end="")
+        
+        # Print 8 bytes
+        for i in range(8):
+            if start_addr <= addr + i <= end_addr:
+                value = memory.read(addr + i)
+                print(f"{value:02X} ", end="")
+            else:
+                print("   ", end="")
+        
+        print()  # New line
+        addr += 8
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='6502/65C02 Command Line Simulator',
@@ -952,6 +978,8 @@ def main():
                         help='Maximum number of cycles to execute')
     parser.add_argument('--verbose', action='store_true',
                         help='Enable verbose output')
+    parser.add_argument('--dump-memory', action='append', type=str, metavar='FROM-TO',
+                        help='Dump memory range after execution (e.g., 0x8000-0x8010 or 8000-8010). Can be specified multiple times.')
     
     args = parser.parse_args()
     
@@ -990,6 +1018,47 @@ def main():
         print(f"Final PC: 0x{cpu.pc:04X}")
         print(f"A=0x{cpu.a:02X} X=0x{cpu.x:02X} Y=0x{cpu.y:02X} SP=0x{cpu.sp:02X}")
         print(f"Status: NV-BDIZC = {cpu.p:08b}")
+    
+    # Dump memory if requested
+    if args.dump_memory:
+        for dump_range in args.dump_memory:
+            try:
+                # Parse FROM-TO format
+                parts = dump_range.split('-')
+                if len(parts) != 2:
+                    print(f"ERROR: Invalid memory range format. Use FROM-TO (e.g., 0x8000-0x8010)")
+                    sys.exit(1)
+                
+                # Parse addresses (support both hex with 0x and plain hex)
+                start_str = parts[0].strip()
+                end_str = parts[1].strip()
+                
+                if start_str.startswith('0x') or start_str.startswith('0X'):
+                    start_addr = int(start_str, 16)
+                else:
+                    start_addr = int(start_str, 16)
+                
+                if end_str.startswith('0x') or end_str.startswith('0X'):
+                    end_addr = int(end_str, 16)
+                else:
+                    end_addr = int(end_str, 16)
+                
+                if start_addr > end_addr:
+                    print(f"ERROR: Start address must be <= end address")
+                    sys.exit(1)
+                
+                if start_addr > 0xFFFF or end_addr > 0xFFFF:
+                    print(f"ERROR: Addresses must be in range 0x0000-0xFFFF")
+                    sys.exit(1)
+                
+                if args.verbose:
+                    print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
+                
+                dump_memory(memory, start_addr, end_addr)
+                
+            except ValueError as e:
+                print(f"ERROR: Invalid memory range format: {e}")
+                sys.exit(1)
 
 
 if __name__ == '__main__':
