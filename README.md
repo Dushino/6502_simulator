@@ -82,9 +82,9 @@ You can create your own examples using `create_examples.py` as a reference.
 The simulator accepts files in Atari .com/.exe format:
 
 ```
-[0xFF 0xFF header]
-[Start Address] [Start Address L:H]
-[End Address] [End Address L:H]
+[0xFF 0xFF] header
+[Start Address] Start Address L:H
+[End Address] End Address L:H
 [Program bytes...]
 ```
 
