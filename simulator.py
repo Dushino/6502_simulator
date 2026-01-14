@@ -1133,8 +1133,9 @@ class CPU:
         """Run CPU until BRK or max_cycles reached"""
         while self.running:
             if max_cycles is not None and self.cycles >= max_cycles:
-                print(f"\nCPU halted: Maximum cycles ({max_cycles}) reached")
+                print(f"\nERROR: Maximum cycles ({max_cycles}) reached")
                 print(f"Total cycles executed: {self.cycles}")
+                self.error = True
                 break
             self.execute_instruction()
         
