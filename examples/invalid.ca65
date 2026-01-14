@@ -1,0 +1,11 @@
+.org $8000
+
+; Example program: Invalid example
+
+start:
+    LDX #$FF      ; Load 255 into X
+    STY $00       ; Store Y (0) at $00
+    STX $01       ; Store X (255) at $01
+    BRK           ; Break (end of program)
+
+; End of program

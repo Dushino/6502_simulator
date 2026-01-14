@@ -1,0 +1,13 @@
+.org $8000
+
+; Example program: Loop example
+
+start:
+    LDX #$00      ; Initialize X to 0
+loop:
+    INX           ; Increment X
+    CPX #$05      ; Compare X with 5
+    BNE loop      ; If not equal, branch to loop
+    BRK           ; Break (end of program)
+
+; End of program

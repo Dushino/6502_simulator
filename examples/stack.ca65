@@ -1,0 +1,15 @@
+.org $8000
+
+; Example program: Stack example
+
+start:
+    LDX #$00      ; Initialize X to 0
+    STX $00       ; Store X at $00
+    INX            ; Increment X
+    STX $01       ; Store X at $01
+    LDX $00       ; Load X from $00
+    PHA           ; Push A onto the stack
+    PLA           ; Pull A from the stack
+    BRK           ; Break (end of program)
+
+; End of program

@@ -1,0 +1,18 @@
+.org $8000
+
+; Example program: Add two numbers
+
+start:
+    LDX #$02      ; Load 2 into X
+    LDY #$03      ; Load 3 into Y
+    STY $00       ; Store Y (3) at $00
+    STX $01       ; Store X (2) at $01
+
+    LDA $00       ; Load the value at $00 (3) into A
+    CLC           ; Clear carry
+    ADC $01       ; Add the value at $01 (2) to A
+    STA $02       ; Store the result at $02
+
+    BRK           ; Break (end of program)
+
+; End of program

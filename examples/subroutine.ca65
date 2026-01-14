@@ -1,0 +1,14 @@
+.org $8000
+
+; Example program: Subroutine example
+
+start:
+    JSR subroutine  ; Jump to subroutine
+    BRK             ; Break (end of program)
+
+subroutine:
+    LDX #$01       ; Load 1 into X
+    STY $00        ; Store Y (0) at $00
+    RTS             ; Return from subroutine
+
+; End of program
