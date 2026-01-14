@@ -100,55 +100,12 @@ Multiple segments are supported.
 
 ### 6502 Instructions
 
-All 56 official 6502 instructions are supported:
-
-**Load/Store:**
-- LDA, LDX, LDY, STA, STX, STY
-
-**Arithmetic:**
-- ADC, SBC, INC, INX, INY, DEC, DEX, DEY
-
-**Logical:**
-- AND, ORA, EOR
-
-**Shift/Rotate:**
-- ASL, LSR, ROL, ROR
-
-**Comparison:**
-- CMP, CPX, CPY, BIT
-
-**Branches:**
-- BCC, BCS, BEQ, BNE, BMI, BPL, BVC, BVS
-
-**Jumps/Calls:**
-- JMP, JSR, RTS, RTI
-
-**Stack:**
-- PHA, PHP, PLA, PLP
-
-**Transfers:**
-- TAX, TAY, TXA, TYA, TSX, TXS
-
-**Status Flags:**
-- CLC, CLD, CLI, CLV, SEC, SED, SEI
-
-**System:**
-- BRK, NOP
+All official 6502 instructions are supported
+If illegal instruction is detected, simulation terminates with error.
 
 ### Additional 65C02 Instructions
+All WDC 65c02 instructions are supported with fixes of bugs in original 6502.
 
-The 65C02 adds these instructions:
-
-- **BRA** - Branch Always
-- **PHX, PHY** - Push X/Y to stack
-- **PLX, PLY** - Pull X/Y from stack
-- **STZ** - Store Zero
-- **TRB, TSB** - Test and Reset/Set Bits
-- **INA (INC A), DEA (DEC A)** - Increment/Decrement Accumulator
-- **BIT immediate** - BIT with immediate addressing
-- **JMP (addr,X)** - Indexed indirect jump
-
-The 65C02 also fixes the JMP indirect bug present in the 6502.
 
 ## Error Handling
 
@@ -183,6 +140,7 @@ The test suite includes:
 - **Registers:** A (accumulator), X, Y (index), PC (program counter), SP (stack pointer), P (status flags)
 - **Status Flags:** N (negative), V (overflow), B (break), D (decimal), I (interrupt disable), Z (zero), C (carry)
 - **BRK Instruction:** Halts execution (simplified for simulator use)
+- **JMP *:** Halts execution 
 
 ## License
 
