@@ -144,6 +144,10 @@ class CPU:
         instruction_pc = self.pc
         opcode = self.fetch_byte()
         
+        # Add base cycle count for this opcode
+        cycles = self.get_opcode_cycles(opcode)
+        self.cycles += cycles
+        
         # Instruction dispatch table
         instruction_map = self.get_instruction_map()
         
@@ -151,6 +155,112 @@ class CPU:
             instruction_map[opcode]()
         else:
             self.invalid_instruction(opcode, instruction_pc)
+    
+    def get_opcode_cycles(self, opcode: int) -> int:
+        """Get base cycle count for an opcode"""
+        # Basic cycle counts for common patterns
+        # Most instructions: imm=2, zp=3, zp,x/y=4, abs=4, abs,x/y=4+, (ind,x)=6, (ind),y=5+
+        
+        cycles_map = {
+            # ADC
+            0x69: 2, 0x65: 3, 0x75: 4, 0x6D: 4, 0x7D: 4, 0x79: 4, 0x61: 6, 0x71: 5,
+            # AND
+            0x29: 2, 0x25: 3, 0x35: 4, 0x2D: 4, 0x3D: 4, 0x39: 4, 0x21: 6, 0x31: 5,
+            # ASL
+            0x0A: 2, 0x06: 5, 0x16: 6, 0x0E: 6, 0x1E: 7,
+            # Branch instructions
+            0x10: 2, 0x30: 2, 0x50: 2, 0x70: 2, 0x90: 2, 0xB0: 2, 0xD0: 2, 0xF0: 2,
+            # BIT
+            0x24: 3, 0x2C: 4,
+            # BRK
+            0x00: 7,
+            # CLC, CLD, CLI, CLV, SEC, SED, SEI
+            0x18: 2, 0xD8: 2, 0x58: 2, 0xB8: 2, 0x38: 2, 0xF8: 2, 0x78: 2,
+            # CMP
+            0xC9: 2, 0xC5: 3, 0xD5: 4, 0xCD: 4, 0xDD: 4, 0xD9: 4, 0xC1: 6, 0xD1: 5,
+            # CPX
+            0xE0: 2, 0xE4: 3, 0xEC: 4,
+            # CPY
+            0xC0: 2, 0xC4: 3, 0xCC: 4,
+            # DEC
+            0xC6: 5, 0xD6: 6, 0xCE: 6, 0xDE: 7,
+            # DEX, DEY
+            0xCA: 2, 0x88: 2,
+            # EOR
+            0x49: 2, 0x45: 3, 0x55: 4, 0x4D: 4, 0x5D: 4, 0x59: 4, 0x41: 6, 0x51: 5,
+            # INC
+            0xE6: 5, 0xF6: 6, 0xEE: 6, 0xFE: 7,
+            # INX, INY
+            0xE8: 2, 0xC8: 2,
+            # JMP
+            0x4C: 3, 0x6C: 5 if self.cpu_type == "6502" else 6,
+            # JSR
+            0x20: 6,
+            # LDA
+            0xA9: 2, 0xA5: 3, 0xB5: 4, 0xAD: 4, 0xBD: 4, 0xB9: 4, 0xA1: 6, 0xB1: 5,
+            # LDX
+            0xA2: 2, 0xA6: 3, 0xB6: 4, 0xAE: 4, 0xBE: 4,
+            # LDY
+            0xA0: 2, 0xA4: 3, 0xB4: 4, 0xAC: 4, 0xBC: 4,
+            # LSR
+            0x4A: 2, 0x46: 5, 0x56: 6, 0x4E: 6, 0x5E: 7,
+            # NOP
+            0xEA: 2,
+            # ORA
+            0x09: 2, 0x05: 3, 0x15: 4, 0x0D: 4, 0x1D: 4, 0x19: 4, 0x01: 6, 0x11: 5,
+            # PHA, PHP
+            0x48: 3, 0x08: 3,
+            # PLA, PLP
+            0x68: 4, 0x28: 4,
+            # ROL
+            0x2A: 2, 0x26: 5, 0x36: 6, 0x2E: 6, 0x3E: 7,
+            # ROR
+            0x6A: 2, 0x66: 5, 0x76: 6, 0x6E: 6, 0x7E: 7,
+            # RTI, RTS
+            0x40: 6, 0x60: 6,
+            # SBC
+            0xE9: 2, 0xE5: 3, 0xF5: 4, 0xED: 4, 0xFD: 4, 0xF9: 4, 0xE1: 6, 0xF1: 5,
+            # STA
+            0x85: 3, 0x95: 4, 0x8D: 4, 0x9D: 5, 0x99: 5, 0x81: 6, 0x91: 6,
+            # STX
+            0x86: 3, 0x96: 4, 0x8E: 4,
+            # STY
+            0x84: 3, 0x94: 4, 0x8C: 4,
+            # TAX, TAY, TSX, TXA, TXS, TYA
+            0xAA: 2, 0xA8: 2, 0xBA: 2, 0x8A: 2, 0x9A: 2, 0x98: 2,
+        }
+        
+        # Add 65C02 specific cycles
+        if self.cpu_type == "65C02":
+            c02_cycles = {
+                # BRA
+                0x80: 3,
+                # PHX, PHY, PLX, PLY
+                0xDA: 3, 0x5A: 3, 0xFA: 4, 0x7A: 4,
+                # STZ
+                0x64: 3, 0x74: 4, 0x9C: 4, 0x9E: 5,
+                # TRB, TSB
+                0x14: 5, 0x1C: 6, 0x04: 5, 0x0C: 6,
+                # BIT imm and indexed
+                0x89: 2, 0x34: 4, 0x3C: 4,
+                # JMP indexed indirect
+                0x7C: 6,
+                # INA, DEA
+                0x1A: 2, 0x3A: 2,
+                # Zero page indirect
+                0x72: 5, 0x32: 5, 0xD2: 5, 0x52: 5, 0xB2: 5, 0x12: 5, 0xF2: 5, 0x92: 5,
+                # BBR/BBS
+                0x0F: 5, 0x1F: 5, 0x2F: 5, 0x3F: 5, 0x4F: 5, 0x5F: 5, 0x6F: 5, 0x7F: 5,
+                0x8F: 5, 0x9F: 5, 0xAF: 5, 0xBF: 5, 0xCF: 5, 0xDF: 5, 0xEF: 5, 0xFF: 5,
+                # RMB/SMB
+                0x07: 5, 0x17: 5, 0x27: 5, 0x37: 5, 0x47: 5, 0x57: 5, 0x67: 5, 0x77: 5,
+                0x87: 5, 0x97: 5, 0xA7: 5, 0xB7: 5, 0xC7: 5, 0xD7: 5, 0xE7: 5, 0xF7: 5,
+                # STP, WAI
+                0xDB: 3, 0xCB: 3,
+            }
+            cycles_map.update(c02_cycles)
+        
+        return cycles_map.get(opcode, 2)  # Default to 2 cycles
     
     def get_instruction_map(self):
         """Get instruction dispatch table"""
@@ -1007,9 +1117,16 @@ class CPU:
         """Run CPU until BRK or max_cycles reached"""
         while self.running:
             if max_cycles is not None and self.cycles >= max_cycles:
+                print(f"\nCPU halted: Maximum cycles ({max_cycles}) reached")
+                print(f"Total cycles executed: {self.cycles}")
                 break
             self.execute_instruction()
-            self.cycles += 1
+        
+        if not self.running:
+            # Stopped by BRK or error
+            if not self.error:
+                print(f"\nCPU halted: BRK instruction executed")
+            print(f"Total cycles executed: {self.cycles}")
 
 
 def load_atari_executable(filename: str, memory: Memory) -> int:
