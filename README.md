@@ -183,3 +183,6 @@ The test suite includes:
 
 See LICENSE file for details.
 
+## how to create binary
+pip install pyinstaller
+pyinstaller --onefile simulator.py
