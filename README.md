@@ -83,10 +83,14 @@ You can create your own examples using `create_examples.py` as a reference.
 The simulator accepts files in Atari .com/.exe format:
 
 ```
-[0xFF 0xFF] header
-[Start Address] Start Address L:H
-[End Address] End Address L:H
-[Program bytes...]
+Offset  Value       Description
+0       0xFF        Header
+1       0xff        Header
+2       Start:L     Program's 1st byte and starting point address - low byte
+3       Start:H     Program's 1st byte and starting point address - high byte
+4       End:L       Program's last byte address - low byte
+5       End:H       Program's last byte address - low byte
+6+      (...)       Program's instructions and data
 ```
 
 Multiple segments are supported.
