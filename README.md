@@ -1,2 +1,173 @@
 # 6502_cmd_line_simulator
-command line simulator for 6502 and WDC65c02 CPUs.
+
+Command line simulator for 6502 and WDC65c02 CPUs.
+
+## Description
+
+This is a minimal system simulator featuring either the MOS 6502 or WDC 65C02 CPU. It properly emulates all official instructions of each CPU and is designed for testing code snippets. The simulator loads code in Atari .com/.exe file format and executes it in a 64KB address space.
+
+## Features
+
+- Full emulation of all official 6502 instructions
+- Full emulation of all official 65C02 instructions (including BRA, STZ, PHX, PHY, PLX, PLY, TRB, TSB, and more)
+- Support for Atari .com/.exe file format
+- Invalid instruction detection with error reporting (shows instruction code and address)
+- Command-line CPU selection (6502 or 65C02)
+- Verbose mode for detailed execution information
+- Cycle counting
+- Maximum cycle limit option
+
+## Requirements
+
+- Python 3.6 or later
+- No external dependencies required
+
+## Usage
+
+Basic usage:
+```bash
+python3 simulator.py <filename> [options]
+```
+
+### Options
+
+- `--cpu {6502|65C02}` - Select CPU type (default: 6502)
+- `--max-cycles N` - Set maximum number of cycles to execute
+- `--verbose` - Enable verbose output showing execution details
+- `-h, --help` - Show help message
+
+### Examples
+
+Run a 6502 program:
+```bash
+python3 simulator.py examples/add.com --verbose
+```
+
+Run a 65C02 program:
+```bash
+python3 simulator.py examples/65c02.com --cpu 65C02 --verbose
+```
+
+Run with cycle limit:
+```bash
+python3 simulator.py examples/loop.com --max-cycles 1000 --verbose
+```
+
+## Example Programs
+
+The `examples/` directory contains several sample programs:
+
+- `add.com` - Simple addition (16 + 32 = 48)
+- `loop.com` - Loop that counts from 0 to 10
+- `stack.com` - Stack push/pop operations
+- `subroutine.com` - Subroutine call demonstration (JSR/RTS)
+- `65c02.com` - 65C02-specific instructions (STZ, BRA)
+- `invalid.com` - Contains invalid instruction for error testing
+
+You can create your own examples using `create_examples.py` as a reference.
+
+## Atari File Format
+
+The simulator accepts files in Atari .com/.exe format:
+
+```
+[Optional: 0xFF 0xFF header]
+[Start Address Low] [Start Address High]
+[End Address Low] [End Address High]
+[Data bytes...]
+```
+
+Multiple segments are supported.
+
+## Supported Instructions
+
+### 6502 Instructions
+
+All 56 official 6502 instructions are supported:
+
+**Load/Store:**
+- LDA, LDX, LDY, STA, STX, STY
+
+**Arithmetic:**
+- ADC, SBC, INC, INX, INY, DEC, DEX, DEY
+
+**Logical:**
+- AND, ORA, EOR
+
+**Shift/Rotate:**
+- ASL, LSR, ROL, ROR
+
+**Comparison:**
+- CMP, CPX, CPY, BIT
+
+**Branches:**
+- BCC, BCS, BEQ, BNE, BMI, BPL, BVC, BVS
+
+**Jumps/Calls:**
+- JMP, JSR, RTS, RTI
+
+**Stack:**
+- PHA, PHP, PLA, PLP
+
+**Transfers:**
+- TAX, TAY, TXA, TYA, TSX, TXS
+
+**Status Flags:**
+- CLC, CLD, CLI, CLV, SEC, SED, SEI
+
+**System:**
+- BRK, NOP
+
+### Additional 65C02 Instructions
+
+The 65C02 adds these instructions:
+
+- **BRA** - Branch Always
+- **PHX, PHY** - Push X/Y to stack
+- **PLX, PLY** - Pull X/Y from stack
+- **STZ** - Store Zero
+- **TRB, TSB** - Test and Reset/Set Bits
+- **INA (INC A), DEA (DEC A)** - Increment/Decrement Accumulator
+- **BIT immediate** - BIT with immediate addressing
+- **JMP (addr,X)** - Indexed indirect jump
+
+The 65C02 also fixes the JMP indirect bug present in the 6502.
+
+## Error Handling
+
+When an invalid instruction is encountered, the simulator:
+1. Prints an error message showing the invalid opcode and address
+2. Terminates execution with exit code 1
+
+Example:
+```
+ERROR: Invalid instruction 0x02 at address 0x1002
+```
+
+## Testing
+
+Run the test suite:
+```bash
+python3 test_simulator.py
+```
+
+The test suite includes:
+- Basic file loading
+- Instruction execution tests
+- Stack operations
+- Branch and jump tests
+- 65C02-specific instruction tests
+- Invalid instruction detection
+
+## Implementation Details
+
+- **Memory:** 64KB address space (0x0000-0xFFFF)
+- **Stack:** Located at 0x0100-0x01FF (standard 6502 stack page)
+- **Registers:** A (accumulator), X, Y (index), PC (program counter), SP (stack pointer), P (status flags)
+- **Status Flags:** N (negative), V (overflow), B (break), D (decimal), I (interrupt disable), Z (zero), C (carry)
+- **BRK Instruction:** Halts execution (simplified for simulator use)
+
+## License
+
+See LICENSE file for details.
+

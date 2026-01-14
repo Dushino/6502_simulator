@@ -1,0 +1,996 @@
+#!/usr/bin/env python3
+"""
+6502/65C02 Command Line Simulator
+Emulates minimal system with CPU 6502 or WDC65c02
+"""
+
+import sys
+import argparse
+from typing import Optional
+
+
+class Memory:
+    """64KB address space"""
+    def __init__(self):
+        self.ram = bytearray(65536)
+    
+    def read(self, address: int) -> int:
+        """Read byte from memory"""
+        return self.ram[address & 0xFFFF]
+    
+    def write(self, address: int, value: int) -> None:
+        """Write byte to memory"""
+        self.ram[address & 0xFFFF] = value & 0xFF
+    
+    def read_word(self, address: int) -> int:
+        """Read 16-bit word (little endian)"""
+        low = self.read(address)
+        high = self.read(address + 1)
+        return (high << 8) | low
+    
+    def write_word(self, address: int, value: int) -> None:
+        """Write 16-bit word (little endian)"""
+        self.write(address, value & 0xFF)
+        self.write(address + 1, (value >> 8) & 0xFF)
+
+
+class CPU:
+    """6502/65C02 CPU emulator"""
+    
+    # Status flag bits
+    FLAG_C = 0x01  # Carry
+    FLAG_Z = 0x02  # Zero
+    FLAG_I = 0x04  # Interrupt Disable
+    FLAG_D = 0x08  # Decimal Mode
+    FLAG_B = 0x10  # Break Command
+    FLAG_U = 0x20  # Unused (always 1)
+    FLAG_V = 0x40  # Overflow
+    FLAG_N = 0x80  # Negative
+    
+    def __init__(self, memory: Memory, cpu_type: str = "6502"):
+        self.memory = memory
+        self.cpu_type = cpu_type  # "6502" or "65C02"
+        
+        # Registers
+        self.a = 0    # Accumulator
+        self.x = 0    # X index register
+        self.y = 0    # Y index register
+        self.pc = 0   # Program counter
+        self.sp = 0xFF # Stack pointer
+        self.p = self.FLAG_U | self.FLAG_I  # Processor status
+        
+        self.cycles = 0
+        self.running = True
+        
+    def reset(self, start_address: Optional[int] = None):
+        """Reset CPU"""
+        self.a = 0
+        self.x = 0
+        self.y = 0
+        self.sp = 0xFF
+        self.p = self.FLAG_U | self.FLAG_I
+        self.cycles = 0
+        
+        if start_address is not None:
+            self.pc = start_address
+        else:
+            # Read reset vector at 0xFFFC
+            self.pc = self.memory.read_word(0xFFFC)
+    
+    def set_flag(self, flag: int, value: bool):
+        """Set or clear a status flag"""
+        if value:
+            self.p |= flag
+        else:
+            self.p &= ~flag
+    
+    def get_flag(self, flag: int) -> bool:
+        """Get status flag value"""
+        return bool(self.p & flag)
+    
+    def update_nz(self, value: int):
+        """Update N and Z flags based on value"""
+        value &= 0xFF
+        self.set_flag(self.FLAG_Z, value == 0)
+        self.set_flag(self.FLAG_N, value & 0x80)
+    
+    def push(self, value: int):
+        """Push byte to stack"""
+        self.memory.write(0x100 + self.sp, value & 0xFF)
+        self.sp = (self.sp - 1) & 0xFF
+    
+    def push_word(self, value: int):
+        """Push word to stack (high byte first)"""
+        self.push((value >> 8) & 0xFF)
+        self.push(value & 0xFF)
+    
+    def pop(self) -> int:
+        """Pop byte from stack"""
+        self.sp = (self.sp + 1) & 0xFF
+        return self.memory.read(0x100 + self.sp)
+    
+    def pop_word(self) -> int:
+        """Pop word from stack (low byte first)"""
+        low = self.pop()
+        high = self.pop()
+        return (high << 8) | low
+    
+    def fetch_byte(self) -> int:
+        """Fetch byte at PC and increment"""
+        byte = self.memory.read(self.pc)
+        self.pc = (self.pc + 1) & 0xFFFF
+        return byte
+    
+    def fetch_word(self) -> int:
+        """Fetch word at PC and increment"""
+        low = self.fetch_byte()
+        high = self.fetch_byte()
+        return (high << 8) | low
+    
+    def invalid_instruction(self, opcode: int, address: int):
+        """Handle invalid instruction"""
+        print(f"ERROR: Invalid instruction 0x{opcode:02X} at address 0x{address:04X}")
+        self.running = False
+        sys.exit(1)
+    
+    def execute_instruction(self):
+        """Fetch and execute one instruction"""
+        instruction_pc = self.pc
+        opcode = self.fetch_byte()
+        
+        # Instruction dispatch table
+        instruction_map = self.get_instruction_map()
+        
+        if opcode in instruction_map:
+            instruction_map[opcode]()
+        else:
+            self.invalid_instruction(opcode, instruction_pc)
+    
+    def get_instruction_map(self):
+        """Get instruction dispatch table"""
+        # This will be a large dictionary mapping opcodes to methods
+        inst = {
+            # ADC - Add with Carry
+            0x69: lambda: self.adc(self.immediate()),
+            0x65: lambda: self.adc(self.zeropage()),
+            0x75: lambda: self.adc(self.zeropage_x()),
+            0x6D: lambda: self.adc(self.absolute()),
+            0x7D: lambda: self.adc(self.absolute_x()),
+            0x79: lambda: self.adc(self.absolute_y()),
+            0x61: lambda: self.adc(self.indexed_indirect()),
+            0x71: lambda: self.adc(self.indirect_indexed()),
+            
+            # AND - Logical AND
+            0x29: lambda: self.and_op(self.immediate()),
+            0x25: lambda: self.and_op(self.zeropage()),
+            0x35: lambda: self.and_op(self.zeropage_x()),
+            0x2D: lambda: self.and_op(self.absolute()),
+            0x3D: lambda: self.and_op(self.absolute_x()),
+            0x39: lambda: self.and_op(self.absolute_y()),
+            0x21: lambda: self.and_op(self.indexed_indirect()),
+            0x31: lambda: self.and_op(self.indirect_indexed()),
+            
+            # ASL - Arithmetic Shift Left
+            0x0A: lambda: self.asl_accumulator(),
+            0x06: lambda: self.asl(self.zeropage_addr()),
+            0x16: lambda: self.asl(self.zeropage_x_addr()),
+            0x0E: lambda: self.asl(self.absolute_addr()),
+            0x1E: lambda: self.asl(self.absolute_x_addr()),
+            
+            # BCC - Branch if Carry Clear
+            0x90: lambda: self.branch(not self.get_flag(self.FLAG_C)),
+            
+            # BCS - Branch if Carry Set
+            0xB0: lambda: self.branch(self.get_flag(self.FLAG_C)),
+            
+            # BEQ - Branch if Equal (Zero Set)
+            0xF0: lambda: self.branch(self.get_flag(self.FLAG_Z)),
+            
+            # BIT - Bit Test
+            0x24: lambda: self.bit(self.zeropage()),
+            0x2C: lambda: self.bit(self.absolute()),
+            
+            # BMI - Branch if Minus (Negative Set)
+            0x30: lambda: self.branch(self.get_flag(self.FLAG_N)),
+            
+            # BNE - Branch if Not Equal (Zero Clear)
+            0xD0: lambda: self.branch(not self.get_flag(self.FLAG_Z)),
+            
+            # BPL - Branch if Plus (Negative Clear)
+            0x10: lambda: self.branch(not self.get_flag(self.FLAG_N)),
+            
+            # BRK - Force Break
+            0x00: lambda: self.brk(),
+            
+            # BVC - Branch if Overflow Clear
+            0x50: lambda: self.branch(not self.get_flag(self.FLAG_V)),
+            
+            # BVS - Branch if Overflow Set
+            0x70: lambda: self.branch(self.get_flag(self.FLAG_V)),
+            
+            # CLC - Clear Carry Flag
+            0x18: lambda: self.set_flag(self.FLAG_C, False),
+            
+            # CLD - Clear Decimal Mode
+            0xD8: lambda: self.set_flag(self.FLAG_D, False),
+            
+            # CLI - Clear Interrupt Disable
+            0x58: lambda: self.set_flag(self.FLAG_I, False),
+            
+            # CLV - Clear Overflow Flag
+            0xB8: lambda: self.set_flag(self.FLAG_V, False),
+            
+            # CMP - Compare Accumulator
+            0xC9: lambda: self.cmp(self.a, self.immediate()),
+            0xC5: lambda: self.cmp(self.a, self.zeropage()),
+            0xD5: lambda: self.cmp(self.a, self.zeropage_x()),
+            0xCD: lambda: self.cmp(self.a, self.absolute()),
+            0xDD: lambda: self.cmp(self.a, self.absolute_x()),
+            0xD9: lambda: self.cmp(self.a, self.absolute_y()),
+            0xC1: lambda: self.cmp(self.a, self.indexed_indirect()),
+            0xD1: lambda: self.cmp(self.a, self.indirect_indexed()),
+            
+            # CPX - Compare X Register
+            0xE0: lambda: self.cmp(self.x, self.immediate()),
+            0xE4: lambda: self.cmp(self.x, self.zeropage()),
+            0xEC: lambda: self.cmp(self.x, self.absolute()),
+            
+            # CPY - Compare Y Register
+            0xC0: lambda: self.cmp(self.y, self.immediate()),
+            0xC4: lambda: self.cmp(self.y, self.zeropage()),
+            0xCC: lambda: self.cmp(self.y, self.absolute()),
+            
+            # DEC - Decrement Memory
+            0xC6: lambda: self.dec(self.zeropage_addr()),
+            0xD6: lambda: self.dec(self.zeropage_x_addr()),
+            0xCE: lambda: self.dec(self.absolute_addr()),
+            0xDE: lambda: self.dec(self.absolute_x_addr()),
+            
+            # DEX - Decrement X Register
+            0xCA: lambda: self.dex(),
+            
+            # DEY - Decrement Y Register
+            0x88: lambda: self.dey(),
+            
+            # EOR - Exclusive OR
+            0x49: lambda: self.eor(self.immediate()),
+            0x45: lambda: self.eor(self.zeropage()),
+            0x55: lambda: self.eor(self.zeropage_x()),
+            0x4D: lambda: self.eor(self.absolute()),
+            0x5D: lambda: self.eor(self.absolute_x()),
+            0x59: lambda: self.eor(self.absolute_y()),
+            0x41: lambda: self.eor(self.indexed_indirect()),
+            0x51: lambda: self.eor(self.indirect_indexed()),
+            
+            # INC - Increment Memory
+            0xE6: lambda: self.inc(self.zeropage_addr()),
+            0xF6: lambda: self.inc(self.zeropage_x_addr()),
+            0xEE: lambda: self.inc(self.absolute_addr()),
+            0xFE: lambda: self.inc(self.absolute_x_addr()),
+            
+            # INX - Increment X Register
+            0xE8: lambda: self.inx(),
+            
+            # INY - Increment Y Register
+            0xC8: lambda: self.iny(),
+            
+            # JMP - Jump
+            0x4C: lambda: self.jmp_absolute(),
+            0x6C: lambda: self.jmp_indirect(),
+            
+            # JSR - Jump to Subroutine
+            0x20: lambda: self.jsr(),
+            
+            # LDA - Load Accumulator
+            0xA9: lambda: self.lda(self.immediate()),
+            0xA5: lambda: self.lda(self.zeropage()),
+            0xB5: lambda: self.lda(self.zeropage_x()),
+            0xAD: lambda: self.lda(self.absolute()),
+            0xBD: lambda: self.lda(self.absolute_x()),
+            0xB9: lambda: self.lda(self.absolute_y()),
+            0xA1: lambda: self.lda(self.indexed_indirect()),
+            0xB1: lambda: self.lda(self.indirect_indexed()),
+            
+            # LDX - Load X Register
+            0xA2: lambda: self.ldx(self.immediate()),
+            0xA6: lambda: self.ldx(self.zeropage()),
+            0xB6: lambda: self.ldx(self.zeropage_y()),
+            0xAE: lambda: self.ldx(self.absolute()),
+            0xBE: lambda: self.ldx(self.absolute_y()),
+            
+            # LDY - Load Y Register
+            0xA0: lambda: self.ldy(self.immediate()),
+            0xA4: lambda: self.ldy(self.zeropage()),
+            0xB4: lambda: self.ldy(self.zeropage_x()),
+            0xAC: lambda: self.ldy(self.absolute()),
+            0xBC: lambda: self.ldy(self.absolute_x()),
+            
+            # LSR - Logical Shift Right
+            0x4A: lambda: self.lsr_accumulator(),
+            0x46: lambda: self.lsr(self.zeropage_addr()),
+            0x56: lambda: self.lsr(self.zeropage_x_addr()),
+            0x4E: lambda: self.lsr(self.absolute_addr()),
+            0x5E: lambda: self.lsr(self.absolute_x_addr()),
+            
+            # NOP - No Operation
+            0xEA: lambda: None,
+            
+            # ORA - Logical OR
+            0x09: lambda: self.ora(self.immediate()),
+            0x05: lambda: self.ora(self.zeropage()),
+            0x15: lambda: self.ora(self.zeropage_x()),
+            0x0D: lambda: self.ora(self.absolute()),
+            0x1D: lambda: self.ora(self.absolute_x()),
+            0x19: lambda: self.ora(self.absolute_y()),
+            0x01: lambda: self.ora(self.indexed_indirect()),
+            0x11: lambda: self.ora(self.indirect_indexed()),
+            
+            # PHA - Push Accumulator
+            0x48: lambda: self.push(self.a),
+            
+            # PHP - Push Processor Status
+            0x08: lambda: self.push(self.p | self.FLAG_B),
+            
+            # PLA - Pull Accumulator
+            0x68: lambda: self.pla(),
+            
+            # PLP - Pull Processor Status
+            0x28: lambda: self.plp(),
+            
+            # ROL - Rotate Left
+            0x2A: lambda: self.rol_accumulator(),
+            0x26: lambda: self.rol(self.zeropage_addr()),
+            0x36: lambda: self.rol(self.zeropage_x_addr()),
+            0x2E: lambda: self.rol(self.absolute_addr()),
+            0x3E: lambda: self.rol(self.absolute_x_addr()),
+            
+            # ROR - Rotate Right
+            0x6A: lambda: self.ror_accumulator(),
+            0x66: lambda: self.ror(self.zeropage_addr()),
+            0x76: lambda: self.ror(self.zeropage_x_addr()),
+            0x6E: lambda: self.ror(self.absolute_addr()),
+            0x7E: lambda: self.ror(self.absolute_x_addr()),
+            
+            # RTI - Return from Interrupt
+            0x40: lambda: self.rti(),
+            
+            # RTS - Return from Subroutine
+            0x60: lambda: self.rts(),
+            
+            # SBC - Subtract with Carry
+            0xE9: lambda: self.sbc(self.immediate()),
+            0xE5: lambda: self.sbc(self.zeropage()),
+            0xF5: lambda: self.sbc(self.zeropage_x()),
+            0xED: lambda: self.sbc(self.absolute()),
+            0xFD: lambda: self.sbc(self.absolute_x()),
+            0xF9: lambda: self.sbc(self.absolute_y()),
+            0xE1: lambda: self.sbc(self.indexed_indirect()),
+            0xF1: lambda: self.sbc(self.indirect_indexed()),
+            
+            # SEC - Set Carry Flag
+            0x38: lambda: self.set_flag(self.FLAG_C, True),
+            
+            # SED - Set Decimal Mode
+            0xF8: lambda: self.set_flag(self.FLAG_D, True),
+            
+            # SEI - Set Interrupt Disable
+            0x78: lambda: self.set_flag(self.FLAG_I, True),
+            
+            # STA - Store Accumulator
+            0x85: lambda: self.sta(self.zeropage_addr()),
+            0x95: lambda: self.sta(self.zeropage_x_addr()),
+            0x8D: lambda: self.sta(self.absolute_addr()),
+            0x9D: lambda: self.sta(self.absolute_x_addr()),
+            0x99: lambda: self.sta(self.absolute_y_addr()),
+            0x81: lambda: self.sta(self.indexed_indirect_addr()),
+            0x91: lambda: self.sta(self.indirect_indexed_addr()),
+            
+            # STX - Store X Register
+            0x86: lambda: self.stx(self.zeropage_addr()),
+            0x96: lambda: self.stx(self.zeropage_y_addr()),
+            0x8E: lambda: self.stx(self.absolute_addr()),
+            
+            # STY - Store Y Register
+            0x84: lambda: self.sty(self.zeropage_addr()),
+            0x94: lambda: self.sty(self.zeropage_x_addr()),
+            0x8C: lambda: self.sty(self.absolute_addr()),
+            
+            # TAX - Transfer Accumulator to X
+            0xAA: lambda: self.tax(),
+            
+            # TAY - Transfer Accumulator to Y
+            0xA8: lambda: self.tay(),
+            
+            # TSX - Transfer Stack Pointer to X
+            0xBA: lambda: self.tsx(),
+            
+            # TXA - Transfer X to Accumulator
+            0x8A: lambda: self.txa(),
+            
+            # TXS - Transfer X to Stack Pointer
+            0x9A: lambda: self.txs(),
+            
+            # TYA - Transfer Y to Accumulator
+            0x98: lambda: self.tya(),
+        }
+        
+        # Add 65C02 specific instructions
+        if self.cpu_type == "65C02":
+            inst.update({
+                # BRA - Branch Always
+                0x80: lambda: self.branch(True),
+                
+                # PHX - Push X Register
+                0xDA: lambda: self.push(self.x),
+                
+                # PHY - Push Y Register
+                0x5A: lambda: self.push(self.y),
+                
+                # PLX - Pull X Register
+                0xFA: lambda: self.plx(),
+                
+                # PLY - Pull Y Register
+                0x7A: lambda: self.ply(),
+                
+                # STZ - Store Zero
+                0x64: lambda: self.stz(self.zeropage_addr()),
+                0x74: lambda: self.stz(self.zeropage_x_addr()),
+                0x9C: lambda: self.stz(self.absolute_addr()),
+                0x9E: lambda: self.stz(self.absolute_x_addr()),
+                
+                # TRB - Test and Reset Bits
+                0x14: lambda: self.trb(self.zeropage_addr()),
+                0x1C: lambda: self.trb(self.absolute_addr()),
+                
+                # TSB - Test and Set Bits
+                0x04: lambda: self.tsb(self.zeropage_addr()),
+                0x0C: lambda: self.tsb(self.absolute_addr()),
+                
+                # BIT immediate
+                0x89: lambda: self.bit_imm(self.immediate()),
+                
+                # JMP indirect X-indexed
+                0x7C: lambda: self.jmp_indexed_indirect(),
+                
+                # Additional addressing modes for existing instructions
+                # INC/DEC A
+                0x1A: lambda: self.ina(),
+                0x3A: lambda: self.dea(),
+            })
+        
+        return inst
+    
+    # Addressing modes (return value)
+    def immediate(self) -> int:
+        """Immediate addressing - value is next byte"""
+        return self.fetch_byte()
+    
+    def zeropage(self) -> int:
+        """Zero page addressing"""
+        addr = self.fetch_byte()
+        return self.memory.read(addr)
+    
+    def zeropage_x(self) -> int:
+        """Zero page indexed with X"""
+        addr = (self.fetch_byte() + self.x) & 0xFF
+        return self.memory.read(addr)
+    
+    def zeropage_y(self) -> int:
+        """Zero page indexed with Y"""
+        addr = (self.fetch_byte() + self.y) & 0xFF
+        return self.memory.read(addr)
+    
+    def absolute(self) -> int:
+        """Absolute addressing"""
+        addr = self.fetch_word()
+        return self.memory.read(addr)
+    
+    def absolute_x(self) -> int:
+        """Absolute indexed with X"""
+        addr = (self.fetch_word() + self.x) & 0xFFFF
+        return self.memory.read(addr)
+    
+    def absolute_y(self) -> int:
+        """Absolute indexed with Y"""
+        addr = (self.fetch_word() + self.y) & 0xFFFF
+        return self.memory.read(addr)
+    
+    def indexed_indirect(self) -> int:
+        """Indexed indirect (indirect,X)"""
+        zp = (self.fetch_byte() + self.x) & 0xFF
+        addr = self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
+        return self.memory.read(addr)
+    
+    def indirect_indexed(self) -> int:
+        """Indirect indexed (indirect),Y"""
+        zp = self.fetch_byte()
+        base = self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
+        addr = (base + self.y) & 0xFFFF
+        return self.memory.read(addr)
+    
+    # Addressing modes (return address)
+    def zeropage_addr(self) -> int:
+        """Zero page addressing - returns address"""
+        return self.fetch_byte()
+    
+    def zeropage_x_addr(self) -> int:
+        """Zero page indexed with X - returns address"""
+        return (self.fetch_byte() + self.x) & 0xFF
+    
+    def zeropage_y_addr(self) -> int:
+        """Zero page indexed with Y - returns address"""
+        return (self.fetch_byte() + self.y) & 0xFF
+    
+    def absolute_addr(self) -> int:
+        """Absolute addressing - returns address"""
+        return self.fetch_word()
+    
+    def absolute_x_addr(self) -> int:
+        """Absolute indexed with X - returns address"""
+        return (self.fetch_word() + self.x) & 0xFFFF
+    
+    def absolute_y_addr(self) -> int:
+        """Absolute indexed with Y - returns address"""
+        return (self.fetch_word() + self.y) & 0xFFFF
+    
+    def indexed_indirect_addr(self) -> int:
+        """Indexed indirect (indirect,X) - returns address"""
+        zp = (self.fetch_byte() + self.x) & 0xFF
+        return self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
+    
+    def indirect_indexed_addr(self) -> int:
+        """Indirect indexed (indirect),Y - returns address"""
+        zp = self.fetch_byte()
+        base = self.memory.read(zp) | (self.memory.read((zp + 1) & 0xFF) << 8)
+        return (base + self.y) & 0xFFFF
+    
+    # Instruction implementations
+    def adc(self, value: int):
+        """Add with Carry"""
+        if self.get_flag(self.FLAG_D):
+            # Decimal mode (BCD)
+            result = (self.a & 0x0F) + (value & 0x0F) + (1 if self.get_flag(self.FLAG_C) else 0)
+            if result > 9:
+                result += 6
+            result += (self.a & 0xF0) + (value & 0xF0)
+            if result > 0x9F:
+                result += 0x60
+                self.set_flag(self.FLAG_C, True)
+            else:
+                self.set_flag(self.FLAG_C, False)
+            self.a = result & 0xFF
+            self.update_nz(self.a)
+        else:
+            # Binary mode
+            result = self.a + value + (1 if self.get_flag(self.FLAG_C) else 0)
+            self.set_flag(self.FLAG_C, result > 0xFF)
+            # Overflow: (A^result) & (value^result) & 0x80
+            self.set_flag(self.FLAG_V, bool((self.a ^ result) & (value ^ result) & 0x80))
+            self.a = result & 0xFF
+            self.update_nz(self.a)
+    
+    def and_op(self, value: int):
+        """Logical AND"""
+        self.a &= value
+        self.update_nz(self.a)
+    
+    def asl_accumulator(self):
+        """Arithmetic Shift Left (Accumulator)"""
+        self.set_flag(self.FLAG_C, bool(self.a & 0x80))
+        self.a = (self.a << 1) & 0xFF
+        self.update_nz(self.a)
+    
+    def asl(self, addr: int):
+        """Arithmetic Shift Left (Memory)"""
+        value = self.memory.read(addr)
+        self.set_flag(self.FLAG_C, bool(value & 0x80))
+        value = (value << 1) & 0xFF
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def branch(self, condition: bool):
+        """Branch if condition is true"""
+        offset = self.fetch_byte()
+        if condition:
+            # Sign extend offset
+            if offset & 0x80:
+                offset |= 0xFF00
+            self.pc = (self.pc + offset) & 0xFFFF
+    
+    def bit(self, value: int):
+        """Bit Test"""
+        result = self.a & value
+        self.set_flag(self.FLAG_Z, result == 0)
+        self.set_flag(self.FLAG_N, bool(value & 0x80))
+        self.set_flag(self.FLAG_V, bool(value & 0x40))
+    
+    def bit_imm(self, value: int):
+        """Bit Test Immediate (65C02)"""
+        result = self.a & value
+        self.set_flag(self.FLAG_Z, result == 0)
+    
+    def brk(self):
+        """Force Break"""
+        # For simulator purposes, BRK halts execution
+        # In real hardware, it would jump to IRQ vector
+        self.running = False
+    
+    def cmp(self, reg: int, value: int):
+        """Compare (register - value)"""
+        result = reg - value
+        self.set_flag(self.FLAG_C, reg >= value)
+        self.set_flag(self.FLAG_Z, (result & 0xFF) == 0)
+        self.set_flag(self.FLAG_N, bool(result & 0x80))
+    
+    def dec(self, addr: int):
+        """Decrement Memory"""
+        value = (self.memory.read(addr) - 1) & 0xFF
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def dex(self):
+        """Decrement X Register"""
+        self.x = (self.x - 1) & 0xFF
+        self.update_nz(self.x)
+    
+    def dey(self):
+        """Decrement Y Register"""
+        self.y = (self.y - 1) & 0xFF
+        self.update_nz(self.y)
+    
+    def dea(self):
+        """Decrement Accumulator (65C02)"""
+        self.a = (self.a - 1) & 0xFF
+        self.update_nz(self.a)
+    
+    def eor(self, value: int):
+        """Exclusive OR"""
+        self.a ^= value
+        self.update_nz(self.a)
+    
+    def inc(self, addr: int):
+        """Increment Memory"""
+        value = (self.memory.read(addr) + 1) & 0xFF
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def inx(self):
+        """Increment X Register"""
+        self.x = (self.x + 1) & 0xFF
+        self.update_nz(self.x)
+    
+    def iny(self):
+        """Increment Y Register"""
+        self.y = (self.y + 1) & 0xFF
+        self.update_nz(self.y)
+    
+    def ina(self):
+        """Increment Accumulator (65C02)"""
+        self.a = (self.a + 1) & 0xFF
+        self.update_nz(self.a)
+    
+    def jmp_absolute(self):
+        """Jump Absolute"""
+        self.pc = self.fetch_word()
+    
+    def jmp_indirect(self):
+        """Jump Indirect"""
+        ptr = self.fetch_word()
+        if self.cpu_type == "6502":
+            # 6502 bug: if pointer is at page boundary, wraps within page
+            if (ptr & 0xFF) == 0xFF:
+                low = self.memory.read(ptr)
+                high = self.memory.read(ptr & 0xFF00)
+                self.pc = (high << 8) | low
+            else:
+                self.pc = self.memory.read_word(ptr)
+        else:
+            # 65C02 fixes the bug
+            self.pc = self.memory.read_word(ptr)
+    
+    def jmp_indexed_indirect(self):
+        """Jump Indexed Indirect (65C02)"""
+        ptr = (self.fetch_word() + self.x) & 0xFFFF
+        self.pc = self.memory.read_word(ptr)
+    
+    def jsr(self):
+        """Jump to Subroutine"""
+        addr = self.fetch_word()
+        self.push_word((self.pc - 1) & 0xFFFF)
+        self.pc = addr
+    
+    def lda(self, value: int):
+        """Load Accumulator"""
+        self.a = value & 0xFF
+        self.update_nz(self.a)
+    
+    def ldx(self, value: int):
+        """Load X Register"""
+        self.x = value & 0xFF
+        self.update_nz(self.x)
+    
+    def ldy(self, value: int):
+        """Load Y Register"""
+        self.y = value & 0xFF
+        self.update_nz(self.y)
+    
+    def lsr_accumulator(self):
+        """Logical Shift Right (Accumulator)"""
+        self.set_flag(self.FLAG_C, bool(self.a & 0x01))
+        self.a = self.a >> 1
+        self.update_nz(self.a)
+    
+    def lsr(self, addr: int):
+        """Logical Shift Right (Memory)"""
+        value = self.memory.read(addr)
+        self.set_flag(self.FLAG_C, bool(value & 0x01))
+        value = value >> 1
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def ora(self, value: int):
+        """Logical OR"""
+        self.a |= value
+        self.update_nz(self.a)
+    
+    def pla(self):
+        """Pull Accumulator"""
+        self.a = self.pop()
+        self.update_nz(self.a)
+    
+    def plp(self):
+        """Pull Processor Status"""
+        self.p = self.pop() | self.FLAG_U
+        self.p &= ~self.FLAG_B
+    
+    def plx(self):
+        """Pull X Register (65C02)"""
+        self.x = self.pop()
+        self.update_nz(self.x)
+    
+    def ply(self):
+        """Pull Y Register (65C02)"""
+        self.y = self.pop()
+        self.update_nz(self.y)
+    
+    def rol_accumulator(self):
+        """Rotate Left (Accumulator)"""
+        carry = 1 if self.get_flag(self.FLAG_C) else 0
+        self.set_flag(self.FLAG_C, bool(self.a & 0x80))
+        self.a = ((self.a << 1) | carry) & 0xFF
+        self.update_nz(self.a)
+    
+    def rol(self, addr: int):
+        """Rotate Left (Memory)"""
+        value = self.memory.read(addr)
+        carry = 1 if self.get_flag(self.FLAG_C) else 0
+        self.set_flag(self.FLAG_C, bool(value & 0x80))
+        value = ((value << 1) | carry) & 0xFF
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def ror_accumulator(self):
+        """Rotate Right (Accumulator)"""
+        carry = 0x80 if self.get_flag(self.FLAG_C) else 0
+        self.set_flag(self.FLAG_C, bool(self.a & 0x01))
+        self.a = (self.a >> 1) | carry
+        self.update_nz(self.a)
+    
+    def ror(self, addr: int):
+        """Rotate Right (Memory)"""
+        value = self.memory.read(addr)
+        carry = 0x80 if self.get_flag(self.FLAG_C) else 0
+        self.set_flag(self.FLAG_C, bool(value & 0x01))
+        value = (value >> 1) | carry
+        self.memory.write(addr, value)
+        self.update_nz(value)
+    
+    def rti(self):
+        """Return from Interrupt"""
+        self.p = self.pop() | self.FLAG_U
+        self.p &= ~self.FLAG_B
+        self.pc = self.pop_word()
+    
+    def rts(self):
+        """Return from Subroutine"""
+        self.pc = (self.pop_word() + 1) & 0xFFFF
+    
+    def sbc(self, value: int):
+        """Subtract with Carry"""
+        if self.get_flag(self.FLAG_D):
+            # Decimal mode (BCD)
+            result = (self.a & 0x0F) - (value & 0x0F) - (0 if self.get_flag(self.FLAG_C) else 1)
+            if result < 0:
+                result -= 6
+            result += (self.a & 0xF0) - (value & 0xF0)
+            if result < 0:
+                result -= 0x60
+                self.set_flag(self.FLAG_C, False)
+            else:
+                self.set_flag(self.FLAG_C, True)
+            self.a = result & 0xFF
+            self.update_nz(self.a)
+        else:
+            # Binary mode - SBC is equivalent to ADC with inverted value
+            value = value ^ 0xFF
+            result = self.a + value + (1 if self.get_flag(self.FLAG_C) else 0)
+            self.set_flag(self.FLAG_C, result > 0xFF)
+            self.set_flag(self.FLAG_V, bool((self.a ^ result) & (value ^ result) & 0x80))
+            self.a = result & 0xFF
+            self.update_nz(self.a)
+    
+    def sta(self, addr: int):
+        """Store Accumulator"""
+        self.memory.write(addr, self.a)
+    
+    def stx(self, addr: int):
+        """Store X Register"""
+        self.memory.write(addr, self.x)
+    
+    def sty(self, addr: int):
+        """Store Y Register"""
+        self.memory.write(addr, self.y)
+    
+    def stz(self, addr: int):
+        """Store Zero (65C02)"""
+        self.memory.write(addr, 0)
+    
+    def tax(self):
+        """Transfer Accumulator to X"""
+        self.x = self.a
+        self.update_nz(self.x)
+    
+    def tay(self):
+        """Transfer Accumulator to Y"""
+        self.y = self.a
+        self.update_nz(self.y)
+    
+    def trb(self, addr: int):
+        """Test and Reset Bits (65C02)"""
+        value = self.memory.read(addr)
+        self.set_flag(self.FLAG_Z, (self.a & value) == 0)
+        self.memory.write(addr, value & ~self.a)
+    
+    def tsb(self, addr: int):
+        """Test and Set Bits (65C02)"""
+        value = self.memory.read(addr)
+        self.set_flag(self.FLAG_Z, (self.a & value) == 0)
+        self.memory.write(addr, value | self.a)
+    
+    def tsx(self):
+        """Transfer Stack Pointer to X"""
+        self.x = self.sp
+        self.update_nz(self.x)
+    
+    def txa(self):
+        """Transfer X to Accumulator"""
+        self.a = self.x
+        self.update_nz(self.a)
+    
+    def txs(self):
+        """Transfer X to Stack Pointer"""
+        self.sp = self.x
+    
+    def tya(self):
+        """Transfer Y to Accumulator"""
+        self.a = self.y
+        self.update_nz(self.a)
+    
+    def run(self, max_cycles: Optional[int] = None):
+        """Run CPU until BRK or max_cycles reached"""
+        while self.running:
+            if max_cycles is not None and self.cycles >= max_cycles:
+                break
+            self.execute_instruction()
+            self.cycles += 1
+
+
+def load_atari_executable(filename: str, memory: Memory) -> int:
+    """
+    Load Atari .com/.exe file format
+    Returns the start address
+    """
+    with open(filename, 'rb') as f:
+        data = f.read()
+    
+    if len(data) < 2:
+        print(f"ERROR: File too short: {filename}")
+        sys.exit(1)
+    
+    # Check for 0xFFFF header
+    header = (data[1] << 8) | data[0]
+    pos = 0
+    
+    if header == 0xFFFF:
+        pos = 2
+    
+    if pos + 4 > len(data):
+        print(f"ERROR: Invalid file format: {filename}")
+        sys.exit(1)
+    
+    # Read first segment
+    start_addr = (data[pos + 1] << 8) | data[pos]
+    end_addr = (data[pos + 3] << 8) | data[pos + 2]
+    pos += 4
+    
+    # Load segments
+    first_start = start_addr
+    while pos < len(data):
+        segment_len = end_addr - start_addr + 1
+        
+        if pos + segment_len > len(data):
+            # Last segment might be shorter
+            segment_len = len(data) - pos
+        
+        # Load segment into memory
+        for i in range(segment_len):
+            if pos + i < len(data):
+                memory.write(start_addr + i, data[pos + i])
+        
+        pos += segment_len
+        
+        # Check if there's another segment
+        if pos + 4 <= len(data):
+            start_addr = (data[pos + 1] << 8) | data[pos]
+            end_addr = (data[pos + 3] << 8) | data[pos + 2]
+            pos += 4
+        else:
+            break
+    
+    return first_start
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='6502/65C02 Command Line Simulator',
+        epilog='Simulates minimal system with 6502 or WDC65c02 CPU'
+    )
+    parser.add_argument('filename', help='Atari .com/.exe file to execute')
+    parser.add_argument('--cpu', choices=['6502', '65C02'], default='6502',
+                        help='CPU type to emulate (default: 6502)')
+    parser.add_argument('--max-cycles', type=int, default=None,
+                        help='Maximum number of cycles to execute')
+    parser.add_argument('--verbose', action='store_true',
+                        help='Enable verbose output')
+    
+    args = parser.parse_args()
+    
+    # Create memory and CPU
+    memory = Memory()
+    cpu = CPU(memory, args.cpu)
+    
+    # Load executable
+    try:
+        start_addr = load_atari_executable(args.filename, memory)
+    except FileNotFoundError:
+        print(f"ERROR: File not found: {args.filename}")
+        sys.exit(1)
+    except Exception as e:
+        print(f"ERROR: Failed to load file: {e}")
+        sys.exit(1)
+    
+    if args.verbose:
+        print(f"Loaded {args.filename}")
+        print(f"Start address: 0x{start_addr:04X}")
+        print(f"CPU type: {args.cpu}")
+    
+    # Reset CPU and set PC to start address
+    cpu.reset(start_addr)
+    
+    # Run simulation
+    try:
+        cpu.run(args.max_cycles)
+    except KeyboardInterrupt:
+        print("\nSimulation interrupted by user")
+        sys.exit(0)
+    
+    if args.verbose:
+        print(f"\nSimulation completed")
+        print(f"Cycles executed: {cpu.cycles}")
+        print(f"Final PC: 0x{cpu.pc:04X}")
+        print(f"A=0x{cpu.a:02X} X=0x{cpu.x:02X} Y=0x{cpu.y:02X} SP=0x{cpu.sp:02X}")
+        print(f"Status: NV-BDIZC = {cpu.p:08b}")
+
+
+if __name__ == '__main__':
+    main()
