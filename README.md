@@ -35,6 +35,7 @@ python3 simulator.py <filename> [options]
 - `--max-cycles N` - Set maximum number of cycles to execute
 - `--verbose` - Enable verbose output showing execution details
 - `--dump-memory FROM-TO` - Dump memory range after execution. Use 0x prefix for hex (e.g., 0x8000-0x8010) or no prefix for decimal (e.g., 32768-32784). Can be specified multiple times.
+- `--dump-file filename` - Write dump memory into file.
 - `-h, --help` - Show help message
 
 ### Examples

@@ -945,24 +945,31 @@ def load_atari_executable(filename: str, memory: Memory) -> int:
     return first_start
 
 
-def dump_memory(memory: Memory, start_addr: int, end_addr: int):
-    """Dump memory contents in hex format"""
+def dump_memory(memory: Memory, start_addr: int, end_addr: int, file=None):
+    """Dump memory contents in hex format
+    
+    Args:
+        memory: Memory object to dump
+        start_addr: Starting address
+        end_addr: Ending address
+        file: Optional file object to write to (if None, writes to stdout)
+    """
     addr = start_addr & 0xFFF8  # Align to 8-byte boundary
     end = (end_addr + 7) & 0xFFF8  # Round up to 8-byte boundary
     
     while addr < end:
         # Print address
-        print(f"{addr:04X}: ", end="")
+        print(f"{addr:04X}: ", end="", file=file)
         
         # Print 8 bytes
         for i in range(8):
             if start_addr <= addr + i <= end_addr:
                 value = memory.read(addr + i)
-                print(f"{value:02X} ", end="")
+                print(f"{value:02X} ", end="", file=file)
             else:
-                print("   ", end="")
+                print("   ", end="", file=file)
         
-        print()  # New line
+        print(file=file)  # New line
         addr += 8
 
 
@@ -980,6 +987,8 @@ def main():
                         help='Enable verbose output')
     parser.add_argument('--dump-memory', action='append', type=str, metavar='FROM-TO',
                         help='Dump memory range after execution (e.g., 0x8000-0x8010 for hex or 32768-32784 for decimal). Can be specified multiple times.')
+    parser.add_argument('--dump-file', type=str,
+                        help='File to export memory dump(s) to (without header)')
     
     args = parser.parse_args()
     
@@ -1054,7 +1063,16 @@ def main():
                 if args.verbose:
                     print(f"\nMemory dump (0x{start_addr:04X}-0x{end_addr:04X}):")
                 
-                dump_memory(memory, start_addr, end_addr)
+                # If dump-file is specified, write to file (without header)
+                if args.dump_file:
+                    try:
+                        with open(args.dump_file, 'a') as f:
+                            dump_memory(memory, start_addr, end_addr, file=f)
+                    except IOError as e:
+                        print(f"ERROR: Failed to write to file {args.dump_file}: {e}")
+                        sys.exit(1)
+                else:
+                    dump_memory(memory, start_addr, end_addr)
                 
             except ValueError as e:
                 print(f"ERROR: Invalid memory range format: {e}")
