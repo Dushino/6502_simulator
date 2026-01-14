@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 6502/65C02 Command Line Simulator
-Emulates minimal system with CPU 6502 or WDC65c02
+Emulates minimal system with CPU 6502 or WDC 65C02
 """
 
 import sys
@@ -943,7 +943,7 @@ def load_atari_executable(filename: str, memory: Memory) -> int:
 def main():
     parser = argparse.ArgumentParser(
         description='6502/65C02 Command Line Simulator',
-        epilog='Simulates minimal system with 6502 or WDC65c02 CPU'
+        epilog='Simulates minimal system with 6502 or WDC 65C02 CPU'
     )
     parser.add_argument('filename', help='Atari .com/.exe file to execute')
     parser.add_argument('--cpu', choices=['6502', '65C02'], default='6502',

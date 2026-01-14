@@ -1,6 +1,6 @@
 # 6502_cmd_line_simulator
 
-Command line simulator for 6502 and WDC65c02 CPUs.
+Command line simulator for 6502 and WDC 65C02 CPUs.
 
 ## Description
 
