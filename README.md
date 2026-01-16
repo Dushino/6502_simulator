@@ -31,12 +31,37 @@ python3 simulator.py <filename> [options]
 
 ### Options
 
+- `--config filename` - Load configuration from JSON file (optional)
 - `--cpu {6502|65C02}` - Select CPU type (default: 6502)
 - `--max-cycles N` - Set maximum number of cycles to execute
 - `--verbose` - Enable verbose output showing execution details
 - `--dump-memory FROM-TO` - Dump memory range after execution. Use 0x prefix for hex (e.g., 0x8000-0x8010) or no prefix for decimal (e.g., 32768-32784). Can be specified multiple times.
 - `--dump-file filename` - Write dump memory into file.
 - `-h, --help` - Show help message
+
+### Configuration File
+
+You can use a JSON configuration file to specify parameters instead of command-line arguments. The file should contain a JSON object with configuration parameters:
+
+```json
+{
+    "filename": "examples/add.com",
+    "cpu": "6502",
+    "max_cycles": 10000,
+    "verbose": true,
+    "dump_memory": ["0x0000-0x0010", "0x8000-0x8020"],
+    "dump_file": "output.txt"
+}
+```
+
+See `config.example.json` in the repository for a complete example configuration file.
+
+Usage:
+```bash
+python3 simulator.py --config config.json
+```
+
+**Note:** Command-line arguments take precedence over configuration file settings. The filename can be specified either as a positional argument or in the configuration file. If both are provided, the command-line argument takes precedence.
 
 ### Examples
 
@@ -58,6 +83,16 @@ python3 simulator.py examples/loop.com --max-cycles 1000 --verbose
 Dump memory after execution:
 ```bash
 python3 simulator.py examples/add.com --dump-memory 0x0000-0x0010
+```
+
+Use a configuration file:
+```bash
+python3 simulator.py --config config.json
+```
+
+Override config file settings from command line:
+```bash
+python3 simulator.py --config config.json --verbose --max-cycles 5000
 ```
 
 Dump multiple memory ranges (mixing hex and decimal formats):

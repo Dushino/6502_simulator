@@ -1,0 +1,8 @@
+{
+    "filename": "examples/add.com",
+    "cpu": "6502",
+    "max_cycles": 10000,
+    "verbose": true,
+    "dump_memory": ["0x0000-0x0010", "0x8000-0x8020"],
+    "dump_file": "output.txt"
+}

@@ -6,7 +6,8 @@ Emulates minimal system with CPU 6502 or WDC 65C02
 
 import sys
 import argparse
-from typing import Optional
+import json
+from typing import Optional, Dict, Any
 
 
 class Memory:
@@ -1229,12 +1230,39 @@ def dump_memory(memory: Memory, start_addr: int, end_addr: int, file=None):
         addr += 8
 
 
+def load_config_file(config_path: str) -> Dict[str, Any]:
+    """Load configuration from JSON file
+    
+    Args:
+        config_path: Path to configuration file
+        
+    Returns:
+        Dictionary with configuration parameters
+        
+    Raises:
+        FileNotFoundError: If config file not found
+        json.JSONDecodeError: If config file is invalid JSON
+    """
+    try:
+        with open(config_path, 'r') as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Configuration file not found: {config_path}")
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in configuration file: {e}")
+    
+    return config
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='6502/65C02 Command Line Simulator',
         epilog='Simulates minimal system with 6502 or WDC 65C02 CPU'
     )
-    parser.add_argument('filename', help='Atari .com/.exe file to execute')
+    parser.add_argument('filename', nargs='?', default=None,
+                        help='Atari .com/.exe file to execute')
+    parser.add_argument('--config', type=str, default=None,
+                        help='Configuration file (JSON format)')
     parser.add_argument('--cpu', type=str, default='6502',
                         help='CPU type to emulate (default: 6502)')
     parser.add_argument('--max-cycles', type=int, default=None,
@@ -1248,10 +1276,53 @@ def main():
     
     args = parser.parse_args()
     
+    # Load configuration file if specified
+    config = {}
+    if args.config:
+        try:
+            config = load_config_file(args.config)
+        except FileNotFoundError as e:
+            print(f"ERROR: {e}")
+            sys.exit(1)
+        except ValueError as e:
+            print(f"ERROR: {e}")
+            sys.exit(1)
+    
+    # Merge config file parameters with command-line arguments
+    # Command-line arguments take precedence over config file
+    
+    # Get filename from command line or config file
+    filename = args.filename
+    if not filename:
+        filename = config.get('filename')
+    
+    if not filename:
+        print("ERROR: No input file specified (use positional argument or 'filename' in config)")
+        sys.exit(1)
+    
+    # Get other parameters, preferring command-line args if explicitly provided
+    # For optional parameters that weren't explicitly set on command line, use config values
+    cpu_type = args.cpu if args.cpu != '6502' else config.get('cpu', args.cpu)
+    max_cycles = args.max_cycles if args.max_cycles is not None else config.get('max_cycles', args.max_cycles)
+    verbose = args.verbose or config.get('verbose', False)
+    dump_file = args.dump_file if args.dump_file else config.get('dump_file')
+    
+    # Merge dump_memory lists from config and command line
+    dump_memory_list = []
+    if 'dump_memory' in config:
+        config_dump = config['dump_memory']
+        if isinstance(config_dump, list):
+            dump_memory_list.extend(config_dump)
+        else:
+            dump_memory_list.append(config_dump)
+    
+    if args.dump_memory:
+        dump_memory_list.extend(args.dump_memory)
+    
     # Normalize CPU type to uppercase for case-insensitive comparison
-    cpu_type = args.cpu.upper()
+    cpu_type = cpu_type.upper()
     if cpu_type not in ['6502', '65C02']:
-        print(f"ERROR: Invalid CPU type '{args.cpu}'. Must be 6502 or 65C02 (case-insensitive).")
+        print(f"ERROR: Invalid CPU type '{cpu_type}'. Must be 6502 or 65C02 (case-insensitive).")
         sys.exit(1)
     
     # Create memory and CPU
@@ -1260,16 +1331,16 @@ def main():
     
     # Load executable
     try:
-        start_addr = load_atari_executable(args.filename, memory)
+        start_addr = load_atari_executable(filename, memory)
     except FileNotFoundError:
-        print(f"ERROR: File not found: {args.filename}")
+        print(f"ERROR: File not found: {filename}")
         sys.exit(1)
     except Exception as e:
         print(f"ERROR: Failed to load file: {e}")
         sys.exit(1)
     
-    if args.verbose:
-        print(f"Loaded {args.filename}")
+    if verbose:
+        print(f"Loaded {filename}")
         print(f"Start address: 0x{start_addr:04X}")
         print(f"CPU type: {cpu_type}")
     
@@ -1278,7 +1349,7 @@ def main():
     
     # Run simulation
     try:
-        cpu.run(args.max_cycles)
+        cpu.run(max_cycles)
     except KeyboardInterrupt:
         print("\nSimulation interrupted by user")
         sys.exit(0)
@@ -1287,7 +1358,7 @@ def main():
     if cpu.error:
         sys.exit(1)
     
-    if args.verbose:
+    if verbose:
         print(f"\nSimulation completed")
         print(f"Cycles executed: {cpu.cycles}")
         print(f"Final PC: 0x{cpu.pc:04X}")
@@ -1295,18 +1366,18 @@ def main():
         print(f"Status: NV-BDIZC = {cpu.p:08b}")
     
     # Dump memory if requested
-    if args.dump_memory:
+    if dump_memory_list:
         # Open dump file once in write mode (overwrite) if specified
         dump_file_handle = None
-        if args.dump_file:
+        if dump_file:
             try:
-                dump_file_handle = open(args.dump_file, 'w')
+                dump_file_handle = open(dump_file, 'w')
             except IOError as e:
-                print(f"ERROR: Failed to open file {args.dump_file}: {e}")
+                print(f"ERROR: Failed to open file {dump_file}: {e}")
                 sys.exit(1)
         
         try:
-            for dump_range in args.dump_memory:
+            for dump_range in dump_memory_list:
                 try:
                     # Parse FROM-TO format
                     parts = dump_range.split('-')
