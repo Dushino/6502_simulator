@@ -1212,7 +1212,7 @@ def dump_memory(memory: Memory, start_addr: int, end_addr: int, file=None):
         file: Optional file object to write to (if None, writes to stdout)
     """
     addr = start_addr & 0xFFF8  # Align to 8-byte boundary
-    end = (min(end_addr + 7, 0xFFFF)) & 0xFFF8  # Round up to 8-byte boundary, capped at 0xFFFF
+    end = end_addr & 0xFFF8  # Align end to 8-byte boundary (round down)
     
     while addr <= end:
         # Print address
