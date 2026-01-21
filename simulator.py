@@ -1178,6 +1178,10 @@ def load_atari_executable(filename: str, memory: Memory) -> int:
     # Load segments
     first_start = start_addr
     while pos < len(data):
+        # Check for segment terminator (0x0000, 0x0000)
+        if start_addr == 0 and end_addr == 0:
+            break
+        
         segment_len = end_addr - start_addr + 1
         
         if pos + segment_len > len(data):
