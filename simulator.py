@@ -1150,60 +1150,45 @@ class CPU:
 def load_atari_executable(filename: str, memory: Memory) -> int:
     """
     Load Atari .com/.exe file format
+    
+    File format:
+    Offset 0-1: 0xFF 0xFF (file header marker)
+    Offset 2-3: Start address (little-endian)
+    Offset 4-5: End address (little-endian)
+    Offset 6+: Program data
+    
+    Example: FF FF 00 40 00 4C -> Load from 0x4000 to 0x4C00
+    
     Returns the start address
     """
     with open(filename, 'rb') as f:
         data = f.read()
     
-    if len(data) < 2:
-        print(f"ERROR: File too short: {filename}")
-        sys.exit(1)
+    if len(data) < 6:
+        raise ValueError(f"File too short: expected at least 6 bytes, got {len(data)}")
     
     # Check for 0xFFFF header
-    header = (data[1] << 8) | data[0]
-    pos = 0
+    if data[0] != 0xFF or data[1] != 0xFF:
+        raise ValueError(f"Invalid file header: expected 0xFF 0xFF, got {data[0]:02X} {data[1]:02X}")
     
-    if header == 0xFFFF:
-        pos = 2
+    # Read start and end addresses (little-endian)
+    start_addr = (data[3] << 8) | data[2]
+    end_addr = (data[5] << 8) | data[4]
     
-    if pos + 4 > len(data):
-        print(f"ERROR: Invalid file format: {filename}")
-        sys.exit(1)
+    if end_addr < start_addr:
+        raise ValueError(f"Invalid addresses: end address (0x{end_addr:04X}) < start address (0x{start_addr:04X})")
     
-    # Read first segment
-    start_addr = (data[pos + 1] << 8) | data[pos]
-    end_addr = (data[pos + 3] << 8) | data[pos + 2]
-    pos += 4
+    segment_len = end_addr - start_addr + 1
+    expected_data_len = 6 + segment_len
     
-    # Load segments
-    first_start = start_addr
-    while pos < len(data):
-        # Check for segment terminator (0x0000, 0x0000)
-        if start_addr == 0 and end_addr == 0:
-            break
-        
-        segment_len = end_addr - start_addr + 1
-        
-        if pos + segment_len > len(data):
-            # Last segment might be shorter
-            segment_len = len(data) - pos
-        
-        # Load segment into memory
-        for i in range(segment_len):
-            if pos + i < len(data):
-                memory.write(start_addr + i, data[pos + i])
-        
-        pos += segment_len
-        
-        # Check if there's another segment
-        if pos + 4 <= len(data):
-            start_addr = (data[pos + 1] << 8) | data[pos]
-            end_addr = (data[pos + 3] << 8) | data[pos + 2]
-            pos += 4
-        else:
-            break
+    if len(data) < expected_data_len:
+        raise ValueError(f"File too short: expected {expected_data_len} bytes, got {len(data)}")
     
-    return first_start
+    # Load data into memory
+    for i in range(segment_len):
+        memory.write(start_addr + i, data[6 + i])
+    
+    return start_addr
 
 
 def dump_memory(memory: Memory, start_addr: int, end_addr: int, file=None):
