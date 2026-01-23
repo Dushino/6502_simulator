@@ -1173,21 +1173,25 @@ def load_atari_executable(filename: str, memory: Memory) -> int:
     
     # Read start and end addresses (little-endian)
     start_addr = (data[3] << 8) | data[2]
-    end_addr = (data[5] << 8) | data[4]
+    end_addr = (data[5] << 8) | data[4]   
     
     if end_addr < start_addr:
         raise ValueError(f"Invalid addresses: end address (0x{end_addr:04X}) < start address (0x{start_addr:04X})")
     
     segment_len = end_addr - start_addr + 1
-    expected_data_len = 6 + segment_len
+    expected_data_len = end_addr - start_addr + 1
     
     if len(data) < expected_data_len:
         raise ValueError(f"File too short: expected {expected_data_len} bytes, got {len(data)}")
     
+    print(f"Loading file '{filename}':")
+    print(f"  Start address: 0x{start_addr:04X}, expected end address: 0x{end_addr:04X}, length: {segment_len} bytes")
+
     # Load data into memory
     for i in range(segment_len):
         memory.write(start_addr + i, data[6 + i])
     
+    print(f"Loaded {segment_len} bytes into memory from 0x{start_addr:04X} to 0x{end_addr:04X}")
     return start_addr
 
 
