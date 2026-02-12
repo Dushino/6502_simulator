@@ -1209,18 +1209,19 @@ def dump_memory(memory: Memory, start_addr: int, end_addr: int, file=None):
     end = end_addr & 0xFFF8  # Align end to 8-byte boundary (round down)
     
     while addr <= end:
-        # Print address
-        print(f"{addr:04X}: ", end="", file=file)
+        # Build line
+        line = f"{addr:04X}: "
         
-        # Print 8 bytes
+        # Add 8 bytes
         for i in range(8):
             if start_addr <= addr + i <= end_addr:
                 value = memory.read(addr + i)
-                print(f"{value:02X} ", end="", file=file)
+                line += f"{value:02X} "
             else:
-                print("   ", end="", file=file)
+                line += "   "
         
-        print(file=file)  # New line
+        # Strip trailing whitespace and print
+        print(line.rstrip(), file=file)
         addr += 8
 
 
