@@ -1265,7 +1265,7 @@ def main():
     parser.add_argument('--config', type=str, default=None,
                         help='Configuration file (JSON format)')
     parser.add_argument('--cpu', type=str, default='6502',
-                        help='CPU type to emulate (default: 6502)')
+                        help='CPU type to emulate: 6502 or 65C02 (default: 6502)')
     parser.add_argument('--max-cycles', type=int, default=None,
                         help='Maximum number of cycles to execute')
     parser.add_argument('--verbose', action='store_true',
