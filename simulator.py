@@ -1275,8 +1275,12 @@ def main():
     parser.add_argument('--dump-file', type=str,
                         help='File to export memory dump(s) to (without header)')
     
+    if len(sys.argv) == 1:
+        parser.print_help()
+        sys.exit(0)
+
     args = parser.parse_args()
-    
+
     # Load configuration file if specified
     config = {}
     if args.config:
