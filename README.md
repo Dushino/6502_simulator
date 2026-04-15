@@ -22,6 +22,28 @@ This is a minimal system simulator featuring either the MOS 6502 or WDC 65C02 CP
 - Python 3.6 or later
 - No external dependencies required
 
+## Installation
+
+Install from the repository root:
+```bash
+python3 -m pip install .
+```
+
+Install directly from GitHub:
+```bash
+python3 -m pip install git+https://github.com/Dushino/6502_cmd_line_simulator.git
+```
+
+Once installed, use the command-line entry point:
+```bash
+6502-simulator examples/add.com --verbose
+```
+
+Or run the module directly:
+```bash
+python3 -m simulator examples/add.com --verbose
+```
+
 ## Usage
 
 Basic usage:

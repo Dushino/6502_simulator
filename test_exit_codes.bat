@@ -2,7 +2,7 @@
 REM Test exit codes in DOS/batch
 
 echo Testing successful execution...
-python simulator.py examples\add.com
+python simulator.py --config config.example.json examples\add.com
 if %ERRORLEVEL% EQU 0 (
     echo PASS: Exit code 0 for successful execution
 ) else (
