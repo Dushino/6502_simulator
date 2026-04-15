@@ -159,7 +159,13 @@ class CPU:
             self.invalid_instruction(opcode, instruction_pc)
     
     def get_opcode_cycles(self, opcode: int) -> int:
-        """Get base cycle count for an opcode"""
+        """Get base cycle count for an opcode.
+
+        These counts are approximate for simulation. Extra cycles from
+        conditional branch penalties and page boundary crossings are not
+        modeled exactly, so the reported cycle total is primarily a stop
+        condition/progress metric rather than exact 6502 timing.
+        """
         # Basic cycle counts for common patterns
         # Most instructions: imm=2, zp=3, zp,x/y=4, abs=4, abs,x/y=4+, (ind,x)=6, (ind),y=5+
         

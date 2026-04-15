@@ -196,6 +196,7 @@ The test suite includes:
 - **Stack:** Located at 0x0100-0x01FF (standard 6502 stack page)
 - **Registers:** A (accumulator), X, Y (index), PC (program counter), SP (stack pointer), P (status flags)
 - **Status Flags:** N (negative), V (overflow), B (break), D (decimal), I (interrupt disable), Z (zero), C (carry)
+- **Cycle counting:** Provided for simulation limits and progress reporting. Exact 6502 timing is not guaranteed because conditional branches and page boundary crossings are not modeled precisely.
 - **BRK Instruction:** Halts execution (simplified for simulator use)
 - **JMP *:** Halts execution 
 

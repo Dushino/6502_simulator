@@ -140,6 +140,7 @@ celerybeat.pid
 .env
 .envrc
 .venv
+python_venv/
 env/
 venv/
 ENV/
