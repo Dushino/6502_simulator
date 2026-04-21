@@ -1,6 +1,7 @@
 # 6502_cmd_line_simulator
 
 Command line simulator for 6502 and WDC 65C02 CPUs.
+This project has been created by AI with supervision of the author as supporting tool for regression testing of [ZAP! compiler](https://github.com/Dushino/ZAP-compiler)
 
 ## Description
 
@@ -149,7 +150,7 @@ Offset  Value       Description
 5       End:H       Program's last byte address - low byte
 6+      (...)       Program's instructions and data
 ```
-For details see [text](https://www.atarimax.com/jindroush.atari.org/afmtexe.html)
+For details see [atarimax page](https://www.atarimax.com/jindroush.atari.org/afmtexe.html)
 
 Multiple segments are supported.
 
@@ -196,9 +197,9 @@ The test suite includes:
 - **Stack:** Located at 0x0100-0x01FF (standard 6502 stack page)
 - **Registers:** A (accumulator), X, Y (index), PC (program counter), SP (stack pointer), P (status flags)
 - **Status Flags:** N (negative), V (overflow), B (break), D (decimal), I (interrupt disable), Z (zero), C (carry)
-- **Cycle counting:** Provided for simulation limits and progress reporting. Exact 6502 timing is not guaranteed because conditional branches and page boundary crossings are not modeled precisely.
-- **BRK Instruction:** Halts execution (simplified for simulator use)
-- **JMP *:** Halts execution 
+- **Cycle counting:** Provided for simulation limits and progress reporting. Exact 6502 timing is not guaranteed because conditional branches and page boundary crossings are not modeled.
+- **BRK Instruction:** Halts execution
+- **JMP \*:** Halts execution 
 
 ## License
 
