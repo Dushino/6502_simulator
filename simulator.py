@@ -7,7 +7,7 @@ Emulates minimal system with CPU 6502 or WDC 65C02
 import sys
 import argparse
 import json
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 
 
 class Memory:
@@ -48,6 +48,12 @@ class CPU:
     FLAG_V = 0x40  # Overflow
     FLAG_N = 0x80  # Negative
     
+    # Addresses of the interrupt vectors
+    VECTORS = {"NMI": 0xFFFA, "IRQ": 0xFFFE}
+    
+    # CLI, SEI and PLP: the changed flag I has an effect one instruction later
+    DELAYED_I = (0x58, 0x78, 0x28)
+    
     def __init__(self, memory: Memory, cpu_type: str = "6502"):
         self.memory = memory
         self.cpu_type = cpu_type  # "6502" or "65C02"
@@ -65,6 +71,13 @@ class CPU:
         self.error = False  # Track if execution failed
         self.halt_reason = ""  # Track why CPU halted
 
+        # Interrupts: cycles at which they will be requested, number of requests that wait for
+        # the CPU, number of accepted ones
+        self.scheduled: Dict[str, List[int]] = {"NMI": [], "IRQ": []}
+        self.pending = {"NMI": 0, "IRQ": 0}
+        self.accepted = {"NMI": 0, "IRQ": 0}
+        self.irq_masked = True  # Flag I as the CPU sees it when it decides about an IRQ
+
         # prepare for running with no program loaded
         self.memory.write_word(0xFFFC, 0x8000)
         self.memory.write(0x8000, 0x00)  # BRK instruction at reset vector
@@ -78,6 +91,7 @@ class CPU:
         self.sp = 0xFF
         self.p = self.FLAG_U | self.FLAG_I
         self.cycles = 0
+        self.irq_masked = True
         
         if start_address is not None:
             self.pc = start_address
@@ -145,6 +159,7 @@ class CPU:
         """Fetch and execute one instruction"""
         instruction_pc = self.pc
         opcode = self.fetch_byte()
+        masked = self.get_flag(self.FLAG_I)
         
         # Add base cycle count for this opcode
         cycles = self.get_opcode_cycles(opcode)
@@ -157,6 +172,80 @@ class CPU:
             instruction_map[opcode]()
         else:
             self.invalid_instruction(opcode, instruction_pc)
+        
+        self.irq_masked = masked if opcode in self.DELAYED_I else self.get_flag(self.FLAG_I)
+    
+    def schedule_interrupts(self, irq: List[int], nmi: List[int]):
+        """Request interrupts at the given numbers of cycles from the start.
+        
+        The CPU accepts every request once, as soon as it can: an NMI after the running
+        instruction, an IRQ when the flag I is clear, too. Until then the request waits.
+        """
+        self.scheduled = {"NMI": sorted(nmi), "IRQ": sorted(irq)}
+    
+    def update_requests(self):
+        """Request the interrupts whose time has come"""
+        for kind, times in self.scheduled.items():
+            while times and times[0] <= self.cycles:
+                times.pop(0)
+                self.pending[kind] += 1
+    
+    def accept_interrupt(self):
+        """Start the handler of a waiting interrupt; an NMI has priority"""
+        if self.pending["NMI"]:
+            kind = "NMI"
+        elif self.pending["IRQ"] and not self.irq_masked:
+            kind = "IRQ"
+        else:
+            return
+        vector = self.VECTORS[kind]
+        handler = self.memory.read_word(vector)
+        if handler == 0:
+            print(f"ERROR: {kind} at cycle {self.cycles}, but the vector at 0x{vector:04X} is not set")
+            self.running = False
+            self.error = True
+            return
+        self.pending[kind] -= 1
+        self.accepted[kind] += 1
+        self.push_word(self.pc)
+        self.push((self.p | self.FLAG_U) & ~self.FLAG_B)
+        self.set_flag(self.FLAG_I, True)
+        # The 6502 does not change the decimal mode
+        if self.cpu_type == "65C02":
+            self.set_flag(self.FLAG_D, False)
+        self.irq_masked = True
+        self.pc = handler
+        self.cycles += 7
+    
+    def wait_for_interrupt(self, masked_irq: bool) -> bool:
+        """The program waits (WAI, JMP *): let the time pass until the next interrupt.
+        
+        masked_irq: an IRQ ends the waiting even when the flag I is set.
+        Returns False when no interrupt can end the waiting.
+        """
+        kinds = ["NMI"]
+        if masked_irq or not self.get_flag(self.FLAG_I):
+            kinds.append("IRQ")
+        if any(self.pending[kind] for kind in kinds):
+            return True
+        times = [self.scheduled[kind][0] for kind in kinds if self.scheduled[kind]]
+        if not times:
+            return False
+        self.cycles = max(self.cycles, min(times))
+        return True
+    
+    def check_interrupts_accepted(self):
+        """Every requested interrupt must have been accepted before the end of the program"""
+        for kind in ("IRQ", "NMI"):
+            missing = self.pending[kind] + len(self.scheduled[kind])
+            if not missing:
+                continue
+            if self.pending[kind]:
+                reason = "interrupts are disabled (flag I)" if self.irq_masked and kind == "IRQ" else "the program ended"
+            else:
+                reason = f"the program ended before cycle {self.scheduled[kind][0]}"
+            print(f"ERROR: {missing} {kind} not accepted: {reason}")
+            self.error = True
     
     def get_opcode_cycles(self, opcode: int) -> int:
         """Get base cycle count for an opcode.
@@ -893,8 +982,8 @@ class CPU:
     def jmp_absolute(self):
         """Jump Absolute"""
         target = self.fetch_word()
-        # Detect JMP * (jump to self infinite loop)
-        if target == (self.pc - 3) & 0xFFFF:
+        # Detect JMP * (jump to self infinite loop), which only an interrupt can leave
+        if target == (self.pc - 3) & 0xFFFF and not self.wait_for_interrupt(masked_irq=False):
             self.halt_reason = f"JMP * detected at ${target:04X}"
             self.running = False
             return
@@ -916,8 +1005,8 @@ class CPU:
             # 65C02 fixes the bug
             target = self.memory.read_word(ptr)
         
-        # Detect JMP * (jump to self infinite loop)
-        if target == jmp_location:
+        # Detect JMP * (jump to self infinite loop), which only an interrupt can leave
+        if target == jmp_location and not self.wait_for_interrupt(masked_irq=False):
             self.halt_reason = f"JMP * detected at ${jmp_location:04X}"
             self.running = False
             return
@@ -1091,9 +1180,10 @@ class CPU:
     
     def wai(self):
         """Wait for Interrupt (65C02)"""
-        # For simulator purposes, halt execution
-        # In real hardware, would wait for interrupt
-        self.running = False
+        # With the flag I set an IRQ only continues the program, without its handler
+        if not self.wait_for_interrupt(masked_irq=True):
+            self.halt_reason = "WAI, but no interrupt is coming"
+            self.running = False
     
     def tax(self):
         """Transfer Accumulator to X"""
@@ -1144,7 +1234,15 @@ class CPU:
                 print(f"Total cycles executed: {self.cycles}")
                 self.error = True
                 break
-            self.execute_instruction()
+            self.update_requests()
+            self.accept_interrupt()
+            if self.running:
+                self.execute_instruction()
+        
+        if not self.error:
+            self.check_interrupts_accepted()
+        if any(self.accepted.values()):
+            print(f"Interrupts accepted: {self.accepted['IRQ']} IRQ, {self.accepted['NMI']} NMI")
         
         if not self.running:
             # Stopped by BRK, JMP *, or error
@@ -1255,6 +1353,22 @@ def load_config_file(config_path: str) -> Dict[str, Any]:
     return config
 
 
+def interrupt_cycles(name: str, arguments: Optional[List[int]], config: Dict[str, Any]) -> List[int]:
+    """Cycles at which an interrupt is requested (name: irq or nmi)
+    
+    The command line replaces the numbers of the configuration file, where one number or a
+    list is possible.
+    """
+    cycles = arguments if arguments is not None else config.get(name, [])
+    if not isinstance(cycles, list):
+        cycles = [cycles]
+    for value in cycles:
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            print(f"ERROR: Invalid number of cycles for {name}: {value!r} (a whole number >= 0 is expected)")
+            sys.exit(1)
+    return cycles
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='6502/65C02 Command Line Simulator',
@@ -1268,6 +1382,10 @@ def main():
                         help='CPU type to emulate: 6502 or 65C02 (default: 6502)')
     parser.add_argument('--max-cycles', type=int, default=None,
                         help='Maximum number of cycles to execute')
+    parser.add_argument('--irq', action='append', type=int, metavar='CYCLE',
+                        help='Request an IRQ after this number of CPU cycles. Can be specified multiple times.')
+    parser.add_argument('--nmi', action='append', type=int, metavar='CYCLE',
+                        help='Request an NMI after this number of CPU cycles. Can be specified multiple times.')
     parser.add_argument('--verbose', action='store_true',
                         help='Enable verbose output')
     parser.add_argument('--dump-memory', action='append', type=str, metavar='FROM-TO',
@@ -1311,6 +1429,8 @@ def main():
     max_cycles = args.max_cycles if args.max_cycles is not None else config.get('max_cycles', args.max_cycles)
     verbose = args.verbose or config.get('verbose', False)
     dump_file = args.dump_file if args.dump_file else config.get('dump_file')
+    irq = interrupt_cycles('irq', args.irq, config)
+    nmi = interrupt_cycles('nmi', args.nmi, config)
     
     # Merge dump_memory lists from config and command line
     dump_memory_list = []
@@ -1351,6 +1471,7 @@ def main():
     
     # Reset CPU and set PC to start address
     cpu.reset(start_addr)
+    cpu.schedule_interrupts(irq, nmi)
     
     # Run simulation
     try:

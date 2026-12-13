@@ -17,6 +17,7 @@ This is a minimal system simulator featuring either the MOS 6502 or WDC 65C02 CP
 - Verbose mode for detailed execution information
 - Cycle counting
 - Maximum cycle limit option
+- IRQ and NMI requested after a given number of cycles
 
 ## Requirements
 
@@ -57,6 +58,8 @@ python3 simulator.py <filename> [options]
 - `--config filename` - Load configuration from JSON file (optional)
 - `--cpu {6502|65C02}` - Select CPU type (default: 6502)
 - `--max-cycles N` - Set maximum number of cycles to execute
+- `--irq CYCLE` - Request an IRQ after this number of CPU cycles. Can be specified multiple times.
+- `--nmi CYCLE` - Request an NMI after this number of CPU cycles. Can be specified multiple times.
 - `--verbose` - Enable verbose output showing execution details
 - `--dump-memory FROM-TO` - Dump memory range after execution. Use 0x prefix for hex (e.g., 0x8000-0x8010) or no prefix for decimal (e.g., 32768-32784). Can be specified multiple times.
 - `--dump-file filename` - Write dump memory into file.
@@ -77,6 +80,9 @@ You can use a JSON configuration file to specify parameters instead of command-l
 }
 ```
 
+[Interrupts](#interrupts) are requested by `"irq": 2000` or `"irq": [2000, 4000]`, and `"nmi"` in the
+same way.
+
 See `config.example.json` in the repository for a complete example configuration file.
 
 Usage:
@@ -85,6 +91,29 @@ python3 simulator.py --config config.json
 ```
 
 **Note:** Command-line arguments take precedence over configuration file settings. The filename can be specified either as a positional argument or in the configuration file. If both are provided, the command-line argument takes precedence.
+
+### Interrupts
+
+There are no peripheral circuits. Interrupts are requested at the given numbers of CPU cycles
+from the start, and the CPU accepts them as soon as a real one would:
+
+- An NMI is accepted after the running instruction.
+- An IRQ is accepted when the flag `I` is clear, too. At the start it is set, so the program has to
+  execute `CLI`. After `CLI`, `SEI` and `PLP` the change of `I` has an effect one instruction later.
+- Every request waits until it is accepted, and it is accepted exactly once.
+- Address and flags (`B` = 0) go to the stack, `I` is set, the 65C02 also clears `D`. It takes 7 cycles.
+- The program has to store the addresses of its handlers in the vectors `$FFFE` (IRQ) and
+  `$FFFA` (NMI). A vector that is zero is an error.
+- `JMP *` and `WAI` end the simulation only when no interrupt can come any more. Otherwise the time
+  passes until the next one.
+- A request that was not accepted before the end of the program is an error (exit code 1), because
+  the program ended too early or never enabled the interrupts.
+
+```bash
+python3 simulator.py program.com --irq 2000 --irq 4000 --nmi 3000
+```
+
+`--irq` and `--nmi` on the command line replace the numbers in the configuration file.
 
 ### Examples
 
@@ -190,6 +219,7 @@ The test suite includes:
 - Branch and jump tests
 - 65C02-specific instruction tests
 - Invalid instruction detection
+- Interrupts (stack, flags, `CLI`, priority, waiting programs, errors, options)
 
 ## Implementation Details
 

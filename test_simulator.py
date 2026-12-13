@@ -234,6 +234,187 @@ def test_invalid_instruction():
     print("  PASS")
 
 
+def interrupt_cpu(program, irq_handler=(0x40,), nmi_handler=(0x40,), cpu_type="6502", irq=(), nmi=()):
+    """CPU with a program at 0x1000, handlers at 0x2000 (IRQ) and 0x3000 (NMI) and their vectors"""
+    cpu = CPU(Memory(), cpu_type)
+    for start, code in ((0x1000, program), (0x2000, irq_handler), (0x3000, nmi_handler)):
+        for i, value in enumerate(code):
+            cpu.memory.write(start + i, value)
+    cpu.memory.write_word(0xFFFE, 0x2000)
+    cpu.memory.write_word(0xFFFA, 0x3000)
+    cpu.reset(0x1000)
+    cpu.schedule_interrupts(list(irq), list(nmi))
+    return cpu
+
+
+def run_quietly(cpu, max_cycles=10000):
+    """Run the CPU and return what it prints"""
+    import io
+    from contextlib import redirect_stdout
+    
+    f = io.StringIO()
+    with redirect_stdout(f):
+        cpu.run(max_cycles)
+    return f.getvalue()
+
+
+def test_irq_stack_and_flags():
+    """Test what an accepted IRQ does: stack, flags, cycles"""
+    print("Test: IRQ - stack, flags and cycles...")
+    for cpu_type, decimal in (("6502", True), ("65C02", False)):
+        # SED, SEC, CLI, NOP, NOP, NOP, NOP
+        cpu = interrupt_cpu([0xF8, 0x38, 0x58, 0xEA, 0xEA, 0xEA, 0xEA], cpu_type=cpu_type, irq=[7])
+        for _ in range(4):
+            cpu.execute_instruction()
+        assert cpu.cycles == 8
+        cpu.update_requests()
+        cpu.accept_interrupt()
+        assert cpu.pc == 0x2000, f"Expected the handler, PC=0x{cpu.pc:04X}"
+        assert cpu.cycles == 15, f"Expected 7 cycles for the interrupt, got {cpu.cycles - 8}"
+        assert cpu.sp == 0xFC, "Three bytes expected on the stack"
+        assert cpu.memory.read_word(0x1FE) == 0x1004, "Wrong return address"
+        saved = cpu.memory.read(0x1FD)
+        assert saved == cpu.FLAG_U | cpu.FLAG_D | cpu.FLAG_C, f"Wrong flags on the stack: {saved:02X}"
+        assert cpu.get_flag(cpu.FLAG_I), "I should be set in the handler"
+        assert cpu.get_flag(cpu.FLAG_D) == decimal, f"D is wrong on the {cpu_type}"
+        cpu.execute_instruction()  # RTI
+        assert cpu.pc == 0x1004 and cpu.p == saved and cpu.sp == 0xFF, "RTI did not restore the state"
+    print("  PASS")
+
+
+def test_irq_waits_for_cli():
+    """Test that an IRQ waits until it is enabled, and one instruction after CLI"""
+    print("Test: IRQ waits for CLI...")
+    # NOP, NOP, CLI, INX, INX, BRK; the handler stores X
+    cpu = interrupt_cpu([0xEA, 0xEA, 0x58, 0xE8, 0xE8, 0x00], [0x86, 0x50, 0x40], irq=[1])
+    cpu.memory.write(0x50, 0xFF)
+    run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 1, f"Expected one INX before the IRQ, got {cpu.memory.read(0x50)}"
+    assert cpu.x == 2 and not cpu.error and cpu.accepted["IRQ"] == 1
+    # SEI does not stop an IRQ that came before it: CLI, NOP, SEI, INX, BRK
+    cpu = interrupt_cpu([0x58, 0xEA, 0x78, 0xE8, 0x00], [0x86, 0x50, 0x40], irq=[5])
+    cpu.memory.write(0x50, 0xFF)
+    run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 0, "The IRQ should come right after SEI"
+    assert cpu.get_flag(cpu.FLAG_I), "RTI should restore the flag I set by SEI"
+    print("  PASS")
+
+
+def test_nmi():
+    """Test that an NMI ignores the flag I, has priority and interrupts an IRQ handler"""
+    print("Test: NMI...")
+    # (I = 1) NOP, NOP, BRK; the handler: INX, RTI
+    cpu = interrupt_cpu([0xEA, 0xEA, 0x00], nmi_handler=[0xE8, 0x40], nmi=[2])
+    run_quietly(cpu)
+    assert cpu.x == 1 and not cpu.error and cpu.accepted == {"NMI": 1, "IRQ": 0}
+    # both at once: the NMI handler runs first.  IRQ: STA $50 / RTI, NMI: LDA #7 / RTI
+    cpu = interrupt_cpu([0x58, 0xEA, 0xEA, 0x00], [0x85, 0x50, 0x40], [0xA9, 0x07, 0x40], irq=[4], nmi=[4])
+    run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 7, "The NMI should have priority"
+    # an NMI during the IRQ handler (NOP, NOP, LDA $50, STA $51, RTI; NMI: INC $50, RTI)
+    cpu = interrupt_cpu([0x58, 0xEA, 0xEA, 0x00], [0xEA, 0xEA, 0xA5, 0x50, 0x85, 0x51, 0x40],
+                        [0xE6, 0x50, 0x40], irq=[4], nmi=[12])
+    run_quietly(cpu)
+    assert cpu.memory.read(0x51) == 1 and cpu.sp == 0xFF and not cpu.error
+    print("  PASS")
+
+
+def test_every_request_accepted_once():
+    """Test several requests, also at the same time"""
+    print("Test: several requests...")
+    # CLI, JMP *; the handler: INC $50, RTI
+    cpu = interrupt_cpu([0x58, 0x4C, 0x01, 0x10], [0xE6, 0x50, 0x40], irq=[900, 100, 100, 101, 5000])
+    output = run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 5, f"Expected 5 interrupts, got {cpu.memory.read(0x50)}"
+    assert cpu.cycles > 5000 and not cpu.error
+    assert "5 IRQ, 0 NMI" in output and "JMP * detected" in output
+    print("  PASS")
+
+
+def test_waiting_program():
+    """Test JMP * and WAI with and without interrupts"""
+    print("Test: JMP * and WAI wait for interrupts...")
+    # JMP * without interrupts ends the program at once
+    cpu = interrupt_cpu([0x58, 0x4C, 0x01, 0x10])
+    assert "JMP * detected" in run_quietly(cpu) and cpu.cycles == 5
+    # ... an IRQ that can never be accepted does not prolong it
+    cpu = interrupt_cpu([0x4C, 0x00, 0x10], irq=[100])
+    assert "ERROR: 1 IRQ not accepted" in run_quietly(cpu) and cpu.error
+    # ... but an NMI does: INX, RTI
+    cpu = interrupt_cpu([0x4C, 0x00, 0x10], nmi_handler=[0xE8, 0x40], nmi=[100, 200])
+    run_quietly(cpu)
+    assert cpu.x == 2 and cpu.cycles >= 200 and not cpu.error
+    # WAI: CLI, WAI, STX $50, BRK; the handler: INX, RTI
+    cpu = interrupt_cpu([0x58, 0xCB, 0x86, 0x50, 0x00], [0xE8, 0x40], cpu_type="65C02", irq=[300])
+    run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 1 and cpu.cycles > 300 and not cpu.error
+    # WAI with I = 1: the program continues without the handler, the IRQ waits for CLI
+    cpu = interrupt_cpu([0xCB, 0x86, 0x50, 0x58, 0xEA, 0x00], [0xE8, 0x40], cpu_type="65C02", irq=[300])
+    cpu.memory.write(0x50, 0xFF)
+    run_quietly(cpu)
+    assert cpu.memory.read(0x50) == 0 and cpu.x == 1 and not cpu.error
+    # WAI and nothing is coming: the end, as without interrupts
+    cpu = interrupt_cpu([0xCB, 0xE8, 0x00], cpu_type="65C02")
+    run_quietly(cpu)
+    assert cpu.x == 0 and not cpu.error
+    print("  PASS")
+
+
+def test_interrupt_errors():
+    """Test requests that are not accepted and a missing vector"""
+    print("Test: interrupt errors...")
+    # the program ends before the request
+    cpu = interrupt_cpu([0x58, 0xEA, 0x00], irq=[1000])
+    assert "ended before cycle 1000" in run_quietly(cpu) and cpu.error
+    # interrupts are disabled all the time
+    cpu = interrupt_cpu([0xEA, 0xEA, 0xEA, 0x00], irq=[2, 4])
+    output = run_quietly(cpu)
+    assert "ERROR: 2 IRQ not accepted: interrupts are disabled" in output and cpu.error
+    # the program did not set the vector
+    cpu = interrupt_cpu([0x58, 0xEA, 0xEA, 0x00], irq=[2])
+    cpu.memory.write_word(0xFFFE, 0)
+    assert "vector at 0xFFFE is not set" in run_quietly(cpu) and cpu.error
+    # max_cycles still ends everything
+    cpu = interrupt_cpu([0x58, 0x4C, 0x01, 0x10], irq=[100000])
+    assert "Maximum cycles" in run_quietly(cpu, 500) and cpu.error
+    print("  PASS")
+
+
+def test_interrupt_options():
+    """Test --irq, --nmi and the configuration file"""
+    print("Test: interrupt options...")
+    import json
+    import subprocess
+    simulator = os.path.join(os.path.dirname(os.path.abspath(__file__)), "simulator.py")
+    # set both vectors to the handler, CLI, JMP *; the handler at 0x1018: INC $50, RTI
+    code = [0xA9, 0x18, 0x8D, 0xFE, 0xFF, 0x8D, 0xFA, 0xFF, 0xA9, 0x10, 0x8D, 0xFF, 0xFF, 0x8D, 0xFB, 0xFF,
+            0x58, 0x4C, 0x11, 0x10, 0x00, 0x00, 0x00, 0x00, 0xE6, 0x50, 0x40]
+    with tempfile.TemporaryDirectory() as work:
+        program, config = os.path.join(work, "t.com"), os.path.join(work, "t.json")
+        create_test_binary(program, code)
+        
+        def simulate(settings, *options):
+            """Exit code and output of the simulator"""
+            with open(config, "w") as f:
+                json.dump({"max_cycles": 10000, "dump_memory": ["0x50-0x50"], **settings}, f)
+            result = subprocess.run([sys.executable, simulator, "--config", config, *options, program],
+                                    capture_output=True, text=True)
+            return result.returncode, result.stdout
+        
+        for settings, options, count in (
+                ({}, [], 0), ({"irq": 200}, [], 1), ({"irq": [200, 300], "nmi": [250]}, [], 3),
+                ({}, ["--irq", "200", "--nmi", "210", "--nmi", "400"], 3),
+                ({"irq": [200, 300], "nmi": 250}, ["--irq", "500"], 2)):   # the command line replaces irq only
+            code, output = simulate(settings, *options)
+            assert code == 0 and output.rstrip().endswith(f"{count:02X}"), f"{settings} {options}: {output}"
+        for value in (-1, "200", [1.5], True):
+            code, output = simulate({"irq": value})
+            assert code == 1 and "Invalid number of cycles for irq" in output, f"{value!r} accepted"
+        code, output = simulate({}, "--nmi", "20000")
+        assert code == 1 and "Maximum cycles" in output
+    print("  PASS")
+
+
 def run_all_tests():
     """Run all tests"""
     print("Running simulator tests...\n")
@@ -248,6 +429,13 @@ def run_all_tests():
         test_65c02_bra,
         test_65c02_stz,
         test_invalid_instruction,
+        test_irq_stack_and_flags,
+        test_irq_waits_for_cli,
+        test_nmi,
+        test_every_request_accepted_once,
+        test_waiting_program,
+        test_interrupt_errors,
+        test_interrupt_options,
     ]
     
     passed = 0
