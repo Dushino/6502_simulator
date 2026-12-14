@@ -78,6 +78,10 @@ class CPU:
         self.accepted = {"NMI": 0, "IRQ": 0}
         self.irq_masked = True  # Flag I as the CPU sees it when it decides about an IRQ
 
+        # Tables of the instructions of this CPU; built once, because every instruction needs them
+        self.instructions = self.get_instruction_map()
+        self.opcode_cycles = self.get_cycles_map()
+
         # prepare for running with no program loaded
         self.memory.write_word(0xFFFC, 0x8000)
         self.memory.write(0x8000, 0x00)  # BRK instruction at reset vector
@@ -162,14 +166,10 @@ class CPU:
         masked = self.get_flag(self.FLAG_I)
         
         # Add base cycle count for this opcode
-        cycles = self.get_opcode_cycles(opcode)
-        self.cycles += cycles
+        self.cycles += self.opcode_cycles.get(opcode, 2)  # Default to 2 cycles
         
-        # Instruction dispatch table
-        instruction_map = self.get_instruction_map()
-        
-        if opcode in instruction_map:
-            instruction_map[opcode]()
+        if opcode in self.instructions:
+            self.instructions[opcode]()
         else:
             self.invalid_instruction(opcode, instruction_pc)
         
@@ -247,8 +247,8 @@ class CPU:
             print(f"ERROR: {missing} {kind} not accepted: {reason}")
             self.error = True
     
-    def get_opcode_cycles(self, opcode: int) -> int:
-        """Get base cycle count for an opcode.
+    def get_cycles_map(self) -> Dict[int, int]:
+        """Get the table of base cycle counts of the opcodes.
 
         These counts are approximate for simulation. Extra cycles from
         conditional branch penalties and page boundary crossings are not
@@ -357,7 +357,7 @@ class CPU:
             }
             cycles_map.update(c02_cycles)
         
-        return cycles_map.get(opcode, 2)  # Default to 2 cycles
+        return cycles_map
     
     def get_instruction_map(self):
         """Get instruction dispatch table"""
